@@ -1,10 +1,18 @@
 package com.wisteso.wirc.ui;
 
 import com.formdev.flatlaf.FlatClientProperties;
+import com.wisteso.wirc.irc.session.IrcSession;
+import com.wisteso.wirc.irc.session.SessionState;
+import com.wisteso.wirc.model.Network;
+import com.wisteso.wirc.ui.components.HeaderBar;
+import com.wisteso.wirc.ui.components.SidebarItem;
+import com.wisteso.wirc.ui.components.Surface;
 import com.wisteso.wirc.ui.theme.Palette;
 import java.awt.BorderLayout;
 import java.awt.Dimension;
+import java.awt.GridBagLayout;
 import javax.swing.BorderFactory;
+import javax.swing.BoxLayout;
 import javax.swing.JButton;
 import javax.swing.JLabel;
 import javax.swing.JPanel;
@@ -17,9 +25,12 @@ public class ChannelSidebar extends Surface {
 
     static final int WIDTH = 232;
 
-    private final JLabel networkName = new JLabel("No networks");
-    private final JLabel nick = new JLabel("Not connected");
-    private final JLabel status = new JLabel("Add a network to start");
+    private final JLabel networkName = new JLabel();
+    private final JPanel items = new JPanel();
+    private final SidebarItem statusItem = new SidebarItem("Status");
+    private final JLabel nick = new JLabel();
+    private final JLabel status = new JLabel();
+    private Network network;
 
     public ChannelSidebar() {
         super(new BorderLayout(), Palette::sidebar);
@@ -29,10 +40,45 @@ public class ChannelSidebar extends Surface {
         header.add(networkName, BorderLayout.CENTER);
         add(header, BorderLayout.NORTH);
 
-        JPanel channels = new Surface(new BorderLayout(), Palette::sidebar);
-        add(channels, BorderLayout.CENTER);
+        items.setOpaque(false);
+        items.setLayout(new BoxLayout(items, BoxLayout.Y_AXIS));
+        items.setBorder(BorderFactory.createEmptyBorder(8, 0, 8, 0));
+        statusItem.setSelected(true);
+        JPanel itemsTop = new JPanel(new BorderLayout());
+        itemsTop.setOpaque(false);
+        itemsTop.add(items, BorderLayout.NORTH);
+        add(itemsTop, BorderLayout.CENTER);
 
         add(createFooter(), BorderLayout.SOUTH);
+        showNetwork(null);
+    }
+
+    /** Shows the given network, or the "no networks" state for null. */
+    public void showNetwork(Network network) {
+        this.network = network;
+        items.removeAll();
+        if (network != null) {
+            items.add(statusItem);
+        }
+        items.revalidate();
+        items.repaint();
+        refresh();
+    }
+
+    /** Updates the header and footer after a state or nick change. */
+    public void refresh() {
+        if (network == null) {
+            networkName.setText("No networks");
+            nick.setText("Not connected");
+            status.setText("Add a network to start");
+            return;
+        }
+        IrcSession session = network.session();
+        networkName.setText(network.name());
+        nick.setText(session.nick());
+        SessionState state = session.state();
+        boolean tls = session.config().server().tls();
+        status.setText(state == SessionState.CONNECTED && tls ? state.label() + " · TLS" : state.label());
     }
 
     private JPanel createFooter() {
@@ -50,7 +96,7 @@ public class ChannelSidebar extends Surface {
         status.putClientProperty(FlatClientProperties.STYLE, "font: -2; foreground: $wirc.text.faint");
         text.add(nick, BorderLayout.NORTH);
         text.add(status, BorderLayout.SOUTH);
-        JPanel centered = new JPanel(new java.awt.GridBagLayout());
+        JPanel centered = new JPanel(new GridBagLayout());
         centered.setOpaque(false);
         centered.add(text);
         footer.add(centered, BorderLayout.WEST);

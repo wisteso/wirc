@@ -1,26 +1,46 @@
 package com.wisteso.wirc.ui;
 
 import com.formdev.flatlaf.FlatClientProperties;
+import com.wisteso.wirc.model.Buffer;
+import com.wisteso.wirc.ui.components.HeaderBar;
+import com.wisteso.wirc.ui.components.Surface;
 import com.wisteso.wirc.ui.theme.Palette;
 import java.awt.BorderLayout;
+import java.awt.CardLayout;
 import java.awt.Component;
 import java.awt.GridBagLayout;
+import java.awt.event.KeyAdapter;
+import java.awt.event.KeyEvent;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.function.Consumer;
 import javax.swing.BorderFactory;
 import javax.swing.Box;
 import javax.swing.BoxLayout;
 import javax.swing.ImageIcon;
 import javax.swing.JButton;
+import javax.swing.JComponent;
 import javax.swing.JLabel;
 import javax.swing.JPanel;
 import javax.swing.JTextField;
 
-/** The middle column: buffer header with topic, the message area, and the input field. */
+/** The middle column: buffer header with topic, the buffer itself, and the input field. */
 public class ChatPanel extends Surface {
+
+    private static final String EMPTY = "empty";
+    private static final String BUFFER = "buffer";
+    private static final int HISTORY_SIZE = 100;
 
     private final JLabel title = new JLabel();
     private final JLabel topic = new JLabel();
+    private final CardLayout cards = new CardLayout();
+    private final JPanel center = new JPanel(cards);
+    private final PlainBufferView bufferView = new PlainBufferView();
     private final JTextField input = new JTextField();
+    private final List<String> history = new ArrayList<>();
+    private int historyIndex;
     private Runnable onAddNetwork = () -> { };
+    private Consumer<String> onInput = text -> { };
 
     public ChatPanel() {
         super(new BorderLayout(), Palette::chat);
@@ -32,12 +52,48 @@ public class ChatPanel extends Surface {
         header.add(topic, BorderLayout.CENTER);
         add(header, BorderLayout.NORTH);
 
-        add(createEmptyState(), BorderLayout.CENTER);
+        center.setOpaque(false);
+        center.add(createEmptyState(), EMPTY);
+        center.add(bufferView, BUFFER);
+        add(center, BorderLayout.CENTER);
         add(createInputBar(), BorderLayout.SOUTH);
+        showEmpty();
     }
 
     public void setOnAddNetwork(Runnable action) {
         this.onAddNetwork = action;
+    }
+
+    /** Called with each line the user submits. */
+    public void setOnInput(Consumer<String> onInput) {
+        this.onInput = onInput;
+    }
+
+    public void showEmpty() {
+        bufferView.setBuffer(null);
+        title.setText("");
+        topic.setText("");
+        input.setEnabled(false);
+        input.putClientProperty(FlatClientProperties.PLACEHOLDER_TEXT, "Add a network to start chatting");
+        cards.show(center, EMPTY);
+    }
+
+    public void showBuffer(Buffer buffer, String titleText, String topicText) {
+        bufferView.setBuffer(buffer);
+        title.setText(titleText);
+        topic.setText(topicText);
+        input.setEnabled(true);
+        input.putClientProperty(FlatClientProperties.PLACEHOLDER_TEXT,
+                buffer.kind() == Buffer.Kind.STATUS ? "Type a /command, e.g. /join #channel" : "Message " + titleText);
+        cards.show(center, BUFFER);
+    }
+
+    public void setTopic(String topicText) {
+        topic.setText(topicText);
+    }
+
+    public void focusInput() {
+        input.requestFocusInWindow();
     }
 
     private JPanel createEmptyState() {
@@ -57,8 +113,8 @@ public class ChatPanel extends Surface {
                         + "borderWidth: 0; focusWidth: 0; innerFocusWidth: 0; margin: 8,18,8,18");
         add.addActionListener(e -> onAddNetwork.run());
 
-        for (Component c : new Component[] {icon, heading, body, add}) {
-            ((javax.swing.JComponent) c).setAlignmentX(Component.CENTER_ALIGNMENT);
+        for (JComponent c : new JComponent[] {icon, heading, body, add}) {
+            c.setAlignmentX(Component.CENTER_ALIGNMENT);
         }
         box.add(icon);
         box.add(Box.createVerticalStrut(16));
@@ -68,10 +124,10 @@ public class ChatPanel extends Surface {
         box.add(Box.createVerticalStrut(20));
         box.add(add);
 
-        JPanel center = new JPanel(new GridBagLayout());
-        center.setOpaque(false);
-        center.add(box);
-        return center;
+        JPanel centered = new JPanel(new GridBagLayout());
+        centered.setOpaque(false);
+        centered.add(box);
+        return centered;
     }
 
     private JPanel createInputBar() {
@@ -79,12 +135,45 @@ public class ChatPanel extends Surface {
         bar.setOpaque(false);
         bar.setBorder(BorderFactory.createEmptyBorder(4, 16, 20, 16));
 
-        input.putClientProperty(FlatClientProperties.PLACEHOLDER_TEXT, "Message");
         input.putClientProperty(FlatClientProperties.STYLE,
                 "background: $wirc.input.background; arc: 10; borderWidth: 0; focusWidth: 0; innerFocusWidth: 0;"
                         + "margin: 10,14,10,14; placeholderForeground: $wirc.text.faint");
-        input.setEnabled(false);
+        input.addActionListener(e -> submit());
+        input.addKeyListener(new KeyAdapter() {
+            @Override
+            public void keyPressed(KeyEvent e) {
+                if (e.getKeyCode() == KeyEvent.VK_UP) {
+                    browseHistory(-1);
+                    e.consume();
+                } else if (e.getKeyCode() == KeyEvent.VK_DOWN) {
+                    browseHistory(1);
+                    e.consume();
+                }
+            }
+        });
         bar.add(input, BorderLayout.CENTER);
         return bar;
+    }
+
+    private void submit() {
+        String text = input.getText();
+        if (text.isBlank()) {
+            return;
+        }
+        history.add(text);
+        if (history.size() > HISTORY_SIZE) {
+            history.removeFirst();
+        }
+        historyIndex = history.size();
+        input.setText("");
+        onInput.accept(text);
+    }
+
+    private void browseHistory(int step) {
+        if (history.isEmpty()) {
+            return;
+        }
+        historyIndex = Math.clamp(historyIndex + step, 0, history.size());
+        input.setText(historyIndex == history.size() ? "" : history.get(historyIndex));
     }
 }

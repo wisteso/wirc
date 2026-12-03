@@ -127,26 +127,33 @@ Arcs: 6px list rows, 10px input/buttons, 14px active server node. Font: system U
 com.wisteso.wirc
 ├── launcher     Launcher (Java 8 bytecode) — version check, then starts App
 ├── App          bootstraps: config, theme, main window
-├── irc          protocol layer — no Swing imports
-│   ├── IrcMessage        parse/serialize: @tags :prefix COMMAND params :trailing
-│   ├── IrcConnection     socket (TLS or plain), reader thread, rate-limited writer queue
-│   ├── CapNegotiator     CAP LS 302 / REQ / ACK / END
-│   ├── Sasl              PLAIN (EXTERNAL later)
-│   ├── ISupport          005: PREFIX, CHANTYPES, CASEMAPPING, NETWORK, …
-│   └── IrcEvent*         typed events (sealed interface + records)
-├── model        Network, Channel, Query, Member, Buffer/Line — owned by the EDT
-├── config       Settings + NetworkConfig records, JSON load/save in ~/.wirc/
-├── log          ChatLogger (plain text, daily files), BacklogReader (last 100 lines)
-└── ui           MainWindow, ServerRail, ChannelSidebar, ChatPanel/MessageView, UserListPanel,
-                 InputBar, theme/WircDarkLaf
+├── irc          IRC itself — no Swing imports
+│   ├── protocol  IrcMessage (parse/serialize @tags :source COMMAND params), Source, Numerics,
+│   │             ISupport (005 tokens), CaseMapping, PrefixModes
+│   ├── net       IrcConnection (plain/TLS socket, reader + writer virtual threads, keep-alive PING),
+│   │             FloodControl (token bucket), LineDecoder (UTF-8, Windows-1252 fallback), ServerAddress
+│   └── session   IrcSession (registration, CAP, SASL PLAIN, nick fallback, PING, reconnect back-off),
+│                 SessionConfig, SessionEvent (sealed: StateChanged, Info, Received, …), SessionState
+├── model        Network (session + buffers), Buffer, Line, StatusFormatter — used on the EDT only
+├── command      CommandLine (/name args), CommandDispatcher (runs what the user typed)
+├── config       Settings + network list, JSON load/save in ~/.wirc/            (milestone 4)
+├── log          ChatLogger (plain text, daily files), BacklogReader (last 100) (milestone 4)
+└── ui           MainWindow and its columns: ServerRail, ChannelSidebar, ChatPanel, UserListPanel
+    ├── components  reusable widgets: Surface, HeaderBar, SidebarItem
+    ├── dialogs     AddNetworkDialog
+    └── theme       WircDarkLaf (+ .properties), Palette
 ```
+
+Packages are split into themed sub-packages (`core`, `net`, `ui`, …) once they collect classes that do
+clearly different jobs.
 
 ### Threading
 - Each connection's reader and writer run on **virtual threads**.
-- The reader parses lines into `IrcMessage`, turns them into `IrcEvent`s and posts them to the EDT
-  (`SwingUtilities.invokeLater`). **The model is only touched on the EDT**, so it needs no locking.
-- Outgoing lines go through a queue with simple flood protection (token bucket, e.g. burst 5,
-  then 1 line / 2 s).
+- The reader hands each line to `IrcSession`, which parses it, updates its own state under its lock
+  and reports `SessionEvent`s through an `Executor` — the UI passes `SwingUtilities::invokeLater`,
+  tests pass `Runnable::run`. **The model is only touched on the EDT**, so it needs no locking.
+- Outgoing lines go through a queue with flood protection (token bucket: burst 5, then 1 line / 2 s).
+  Registration lines skip the pacing; PONG and QUIT jump the queue.
 
 ### IRC v1 feature set
 - TLS by default (port 6697), plain allowed (6667). Accept-invalid-cert option per network (off).
@@ -198,8 +205,9 @@ while the window is unfocused. Optional minimise/close to tray.
 
 ## Milestones
 
-1. **Skeleton** — Maven build, launcher, themed empty window with the four regions.
-2. **Protocol** — `IrcMessage` parser + tests, `IrcConnection`, registration, CAP/SASL, Status buffer.
+1. **Skeleton** — Maven build, launcher, themed empty window with the four regions. *(done)*
+2. **Protocol** — `IrcMessage` parser + tests, `IrcConnection`, registration, CAP/SASL, Status buffer. *(done:
+   the Status buffer uses an interim `PlainBufferView`; channel messages show up in Status until milestone 3)*
 3. **Core UI** — server rail, sidebar, `MessageView`, input bar, user list, joining/chatting/DMs.
 4. **Persistence** — settings/networks JSON, network editor dialog, logs + backlog.
 5. **Comfort** — notifications, tray, quick switcher, keyboard shortcuts, mIRC formatting, unread tracking.

@@ -1,4 +1,4 @@
-package com.wisteso.wirc.ui;
+package com.wisteso.wirc.ui.components;
 
 import java.awt.Color;
 import java.awt.LayoutManager;

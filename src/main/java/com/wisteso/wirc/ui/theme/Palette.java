@@ -27,6 +27,10 @@ public final class Palette {
     public static Color accent()       { return get("wirc.accent"); }
     public static Color onAccent()     { return get("wirc.accent.foreground"); }
     public static Color addNode()      { return get("wirc.add.foreground"); }
+    public static Color danger()       { return get("wirc.danger"); }
+    public static Color lineWarning()  { return get("wirc.line.warning"); }
+    public static Color lineNotice()   { return get("wirc.line.notice"); }
+    public static Color lineOutgoing() { return get("wirc.line.outgoing"); }
 
     private static Color get(String key) {
         Color c = UIManager.getColor(key);

@@ -1,47 +1,91 @@
 package com.wisteso.wirc.ui;
 
+import com.wisteso.wirc.irc.session.SessionState;
+import com.wisteso.wirc.model.Network;
 import com.wisteso.wirc.ui.theme.Palette;
 import java.awt.BasicStroke;
 import java.awt.Cursor;
 import java.awt.Dimension;
+import java.awt.Font;
+import java.awt.FontMetrics;
 import java.awt.Graphics;
 import java.awt.Graphics2D;
+import java.awt.Rectangle;
 import java.awt.RenderingHints;
 import java.awt.event.MouseAdapter;
 import java.awt.event.MouseEvent;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Locale;
 import javax.swing.JComponent;
+import javax.swing.JMenuItem;
+import javax.swing.JPopupMenu;
 
 /**
- * The column of round network nodes on the far left. For now it only draws the "add network"
- * node; network nodes, selection pills and badges come with the network model.
+ * The column of round network nodes on the far left, with the "add network" node below them.
+ * The selected node is a rounded square in the accent colour with a pill on its left edge.
  */
 public class ServerRail extends JComponent {
 
+    /** What the rail asks its owner to do. */
+    public interface Actions {
+        void select(Network network);
+
+        void addNetwork();
+
+        void connect(Network network);
+
+        void disconnect(Network network);
+
+        void remove(Network network);
+    }
+
     static final int WIDTH = 72;
     static final int NODE = 48;
+    static final int NODE_ARC = 32;
     static final int GAP = 8;
     static final int TOP = 12;
 
-    private Runnable onAddNetwork = () -> { };
-    private boolean addHovered;
+    /** A node on the rail; {@code network} is null for the "add network" node. */
+    private record Slot(Network network, Rectangle bounds) {
+    }
 
-    public ServerRail() {
+    private final Actions actions;
+    private List<Network> networks = List.of();
+    private Network selected;
+    private int hoverIndex = -1;
+
+    public ServerRail(Actions actions) {
+        this.actions = actions;
         setToolTipText("");
         MouseAdapter mouse = new MouseAdapter() {
             @Override
             public void mouseMoved(MouseEvent e) {
-                setAddHovered(addNodeContains(e.getX(), e.getY()));
+                setHoverIndex(slotIndexAt(e.getX(), e.getY()));
             }
 
             @Override
             public void mouseExited(MouseEvent e) {
-                setAddHovered(false);
+                setHoverIndex(-1);
             }
 
             @Override
-            public void mouseClicked(MouseEvent e) {
-                if (addNodeContains(e.getX(), e.getY())) {
-                    onAddNetwork.run();
+            public void mousePressed(MouseEvent e) {
+                maybeShowMenu(e);
+            }
+
+            @Override
+            public void mouseReleased(MouseEvent e) {
+                if (!maybeShowMenu(e) && e.getButton() == MouseEvent.BUTTON1) {
+                    int index = slotIndexAt(e.getX(), e.getY());
+                    if (index >= 0) {
+                        Network network = slots().get(index).network();
+                        if (network == null) {
+                            actions.addNetwork();
+                        } else {
+                            actions.select(network);
+                        }
+                    }
                 }
             }
         };
@@ -49,8 +93,10 @@ public class ServerRail extends JComponent {
         addMouseMotionListener(mouse);
     }
 
-    public void setOnAddNetwork(Runnable action) {
-        this.onAddNetwork = action;
+    public void setNetworks(List<Network> networks, Network selected) {
+        this.networks = List.copyOf(networks);
+        this.selected = selected;
+        repaint();
     }
 
     @Override
@@ -60,24 +106,73 @@ public class ServerRail extends JComponent {
 
     @Override
     public String getToolTipText(MouseEvent e) {
-        return addNodeContains(e.getX(), e.getY()) ? "Add a network" : null;
+        int index = slotIndexAt(e.getX(), e.getY());
+        if (index < 0) {
+            return null;
+        }
+        Network network = slots().get(index).network();
+        return network == null ? "Add a network" : network.name() + " · " + network.session().state().label();
     }
 
-    private int addNodeY() {
-        return TOP;
+    private List<Slot> slots() {
+        List<Slot> slots = new ArrayList<>(networks.size() + 1);
+        int x = (WIDTH - NODE) / 2;
+        int y = TOP;
+        for (Network network : networks) {
+            slots.add(new Slot(network, new Rectangle(x, y, NODE, NODE)));
+            y += NODE + GAP;
+        }
+        if (!networks.isEmpty()) {
+            y += 2 + GAP; // separator
+        }
+        slots.add(new Slot(null, new Rectangle(x, y, NODE, NODE)));
+        return slots;
     }
 
-    private boolean addNodeContains(int x, int y) {
-        int nx = (WIDTH - NODE) / 2;
-        return x >= nx && x < nx + NODE && y >= addNodeY() && y < addNodeY() + NODE;
+    private int slotIndexAt(int x, int y) {
+        List<Slot> slots = slots();
+        for (int i = 0; i < slots.size(); i++) {
+            if (slots.get(i).bounds().contains(x, y)) {
+                return i;
+            }
+        }
+        return -1;
     }
 
-    private void setAddHovered(boolean hovered) {
-        if (hovered != addHovered) {
-            addHovered = hovered;
-            setCursor(hovered ? Cursor.getPredefinedCursor(Cursor.HAND_CURSOR) : Cursor.getDefaultCursor());
+    private void setHoverIndex(int index) {
+        if (index != hoverIndex) {
+            hoverIndex = index;
+            setCursor(index >= 0 ? Cursor.getPredefinedCursor(Cursor.HAND_CURSOR) : Cursor.getDefaultCursor());
             repaint();
         }
+    }
+
+    private boolean maybeShowMenu(MouseEvent e) {
+        if (!e.isPopupTrigger()) {
+            return false;
+        }
+        int index = slotIndexAt(e.getX(), e.getY());
+        Network network = index < 0 ? null : slots().get(index).network();
+        if (network == null) {
+            return true;
+        }
+        boolean active = network.session().state().isActive();
+        JPopupMenu menu = new JPopupMenu();
+        JMenuItem connect = new JMenuItem(active ? "Disconnect" : "Connect");
+        connect.addActionListener(a -> {
+            if (active) {
+                actions.disconnect(network);
+            } else {
+                actions.connect(network);
+            }
+        });
+        JMenuItem remove = new JMenuItem("Remove network");
+        remove.addActionListener(a -> actions.remove(network));
+        menu.add(connect);
+        menu.addSeparator();
+        menu.add(remove);
+        menu.show(this, e.getX(), e.getY());
+        return true;
     }
 
     @Override
@@ -86,26 +181,85 @@ public class ServerRail extends JComponent {
         try {
             g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
             g2.setRenderingHint(RenderingHints.KEY_STROKE_CONTROL, RenderingHints.VALUE_STROKE_PURE);
+            g2.setRenderingHint(RenderingHints.KEY_TEXT_ANTIALIASING, RenderingHints.VALUE_TEXT_ANTIALIAS_ON);
             g2.setColor(Palette.rail());
             g2.fillRect(0, 0, getWidth(), getHeight());
-            paintAddNode(g2, (WIDTH - NODE) / 2, addNodeY());
+
+            List<Slot> slots = slots();
+            for (int i = 0; i < slots.size(); i++) {
+                Slot slot = slots.get(i);
+                boolean hovered = i == hoverIndex;
+                if (slot.network() == null) {
+                    if (!networks.isEmpty()) {
+                        paintSeparator(g2, slot.bounds().y - GAP - 2);
+                    }
+                    paintAddNode(g2, slot.bounds(), hovered);
+                } else {
+                    paintNetworkNode(g2, slot.network(), slot.bounds(), hovered);
+                }
+            }
         } finally {
             g2.dispose();
         }
     }
 
-    private void paintAddNode(Graphics2D g2, int x, int y) {
-        // Circle at rest; morphs to a rounded square in the accent colour on hover (Discord-style).
-        int arc = addHovered ? 16 : NODE;
-        g2.setColor(addHovered ? Palette.accent() : Palette.selected());
-        g2.fillRoundRect(x, y, NODE, NODE, arc, arc);
+    private void paintNetworkNode(Graphics2D g2, Network network, Rectangle r, boolean hovered) {
+        boolean isSelected = network == selected;
+        boolean connected = network.session().state() == SessionState.CONNECTED;
 
-        g2.setColor(addHovered ? Palette.onAccent() : Palette.addNode());
+        // Pill on the left edge: tall when selected, short on hover.
+        if (isSelected || hovered) {
+            int h = isSelected ? 40 : 20;
+            g2.setColor(Palette.text());
+            g2.fillRoundRect(-4, r.y + (NODE - h) / 2, 8, h, 8, 8);
+        }
+
+        int arc = isSelected || hovered ? NODE_ARC : NODE;
+        g2.setColor(isSelected || hovered ? Palette.accent() : Palette.selected());
+        g2.fillRoundRect(r.x, r.y, NODE, NODE, arc, arc);
+
+        g2.setFont(getFont().deriveFont(Font.BOLD, 15f));
+        g2.setColor(isSelected || hovered ? Palette.onAccent() : connected ? Palette.text() : Palette.textFaint());
+        String initials = initials(network.name());
+        FontMetrics fm = g2.getFontMetrics();
+        g2.drawString(initials, r.x + (NODE - fm.stringWidth(initials)) / 2,
+                r.y + (NODE - fm.getHeight()) / 2 + fm.getAscent());
+    }
+
+    private void paintSeparator(Graphics2D g2, int y) {
+        g2.setColor(Palette.selected());
+        g2.fillRoundRect((WIDTH - 32) / 2, y, 32, 2, 2, 2);
+    }
+
+    private void paintAddNode(Graphics2D g2, Rectangle r, boolean hovered) {
+        int arc = hovered ? NODE_ARC : NODE;
+        g2.setColor(hovered ? Palette.accent() : Palette.selected());
+        g2.fillRoundRect(r.x, r.y, NODE, NODE, arc, arc);
+
+        g2.setColor(hovered ? Palette.onAccent() : Palette.addNode());
         g2.setStroke(new BasicStroke(2.5f, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND));
-        int cx = x + NODE / 2;
-        int cy = y + NODE / 2;
-        int r = 8;
-        g2.drawLine(cx - r, cy, cx + r, cy);
-        g2.drawLine(cx, cy - r, cx, cy + r);
+        int cx = r.x + NODE / 2;
+        int cy = r.y + NODE / 2;
+        int arm = 8;
+        g2.drawLine(cx - arm, cy, cx + arm, cy);
+        g2.drawLine(cx, cy - arm, cx, cy + arm);
+    }
+
+    /**
+     * Placeholder until server icons are designed: first letters of the first two words
+     * ("Libera.Chat" gives "LC"), or the first two letters of a single word ("OFTC" gives "OF").
+     */
+    static String initials(String name) {
+        String[] words = name.strip().split("[\\s._\\-]+");
+        if (words.length >= 2 && !words[0].isEmpty() && !words[1].isEmpty()) {
+            return (words[0].substring(0, 1) + words[1].substring(0, 1)).toUpperCase(Locale.ROOT);
+        }
+        String word = words.length == 0 ? "" : words[0];
+        if (word.isEmpty()) {
+            return "?";
+        }
+        return word.length() == 1
+                ? word.toUpperCase(Locale.ROOT)
+                : word.substring(0, 1).toUpperCase(Locale.ROOT) + word.charAt(1);
     }
 }

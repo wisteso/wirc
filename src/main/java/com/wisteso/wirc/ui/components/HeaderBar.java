@@ -1,4 +1,4 @@
-package com.wisteso.wirc.ui;
+package com.wisteso.wirc.ui.components;
 
 import com.wisteso.wirc.ui.theme.Palette;
 import java.awt.BorderLayout;

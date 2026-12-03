@@ -1,0 +1,206 @@
+# wIRC 2.0 — Design
+
+A modern, single-jar IRC client for the desktop. Complete rewrite of wIRC 1.0; nothing from 1.0 is kept
+except the name, icon and license (GPL-3.0). No compatibility with 1.0 settings.
+
+## Goals
+
+- **One jar, no installer.** Double-click `wirc.jar`; needs Java 25+ installed. All state lives in `~/.wirc/`.
+- **Discord/Fluxer-style layout**, tuned for IRC conventions.
+- **Readable code.** Plain Java, few dependencies, our own IRC protocol layer.
+- **Platforms:** Windows first, then macOS, then Linux.
+
+## Non-goals (v1)
+
+DCC (file transfer and chat), bouncer-specific features (`chathistory`, ZNC playback), scripting/plugins,
+embedded database, OS keychain integration, collapsible channel categories, link/image previews.
+
+---
+
+## Tech stack
+
+| Concern       | Choice                                                    |
+|---------------|-----------------------------------------------------------|
+| Language      | Java 25 (`--release 25`)                                  |
+| UI            | Swing + FlatLaf, custom "wIRC Dark" theme                 |
+| JSON          | Gson (small, no transitive dependencies)                  |
+| Build         | Maven, `maven-shade-plugin` → single runnable jar         |
+| Tests         | JUnit 5/6 (protocol parser, model, config)                |
+
+### Old-Java launcher
+
+`Main-Class` is `com.wisteso.wirc.launcher.Launcher`, compiled separately with `--release 8`. It checks
+`java.specification.version`; on 25+ it starts the real app by reflection, otherwise it shows a dialog
+("wIRC needs Java 25 or newer" + download link) instead of a cryptic `UnsupportedClassVersionError`.
+It is the only class not compiled for Java 25 and must stay tiny and dependency-free.
+
+---
+
+## Layout
+
+```
+┌────┬──────────────┬──────────────────────────────────┬─────────────┐
+│ ●  │ Network name │ # channel │ topic                │ OPS — 2     │
+│ ●  │──────────────│──────────────────────────────────│  nick       │
+│ ●  │ Status       │ nick  Today at 14:02             │ VOICED — 1  │
+│    │              │       message                    │  nick       │
+│ +  │ CHANNELS     │ 14:02 continuation (on hover)    │ MEMBERS — 4 │
+│    │ # java       │                                  │  nick       │
+│    │ # wirc       │                                  │  nick (away)│
+│    │              │                                  │             │
+│    │ DIRECT MSGS  │                                  │             │
+│    │ kestrel      │ ┌──────────────────────────────┐ │             │
+│    │ [me · TLS ⚙] │ │ Message #java                │ │             │
+└────┴──────────────┴──────────────────────────────────┴─────────────┘
+ rail   sidebar      chat                               user list
+```
+
+### Server rail (far left)
+- One round node per network. Shows a custom image if set, otherwise initials on an auto-generated colour
+  (generation rules TBD).
+- Active node morphs from circle to rounded square (hover too), Discord-style.
+- Left-edge pill: short = unread activity, tall = selected.
+- Badge with the count of unread mentions/DMs, in the accent colour.
+- `+` node at the bottom adds a network. Nodes are drag-reorderable.
+
+### Channel sidebar
+- Header: network name (menu: connect/disconnect, edit network, list channels…).
+- **Status** (the server console) is always the first entry.
+- Group **Channels**: joined channels plus pinned channels. Pinned channels auto-join on connect.
+  A pinned channel we're not in (kicked, parted, join failed) is shown dimmed; clicking it re-joins.
+- Group **Direct messages**: open queries for this network.
+- Groups are separated by spacing and small uppercase headers only — no divider lines.
+- Unread = bold/brighter name; mention = accent badge with count.
+- Footer: own nick, connection state (Connected · TLS), settings button.
+
+### Chat area
+- Header bar: `#` + channel name, topic (single line, full text on hover / click).
+- **Discord-style grouping**, no avatars: a header line (coloured nick + "Today at 14:02") starts a group;
+  consecutive messages from the same nick within ~5 minutes are continuation lines.
+- Hovering any message highlights its row slightly and shows its time in the left gutter
+  (where Discord would put the avatar).
+- Messages that mention you: faint accent tint + accent left bar.
+- Joins/parts/quits/nick changes/modes: compact, muted single lines (optionally collapsed into one
+  "3 joined, 1 left" line later).
+- mIRC formatting (colours, bold, italic, underline, reverse, reset) rendered; option to strip.
+- URLs clickable. No previews in v1.
+- Input: rounded field, `/commands`, Tab nick completion, Up/Down history, confirm multi-line pastes.
+
+**Rendering approach:** a custom `MessageView` component rather than `JTextPane`/HTML, because
+per-message hover highlight, gutter timestamps and grouping are awkward in Swing's text components.
+It lays out each message with `TextLayout`, only paints visible rows, and implements its own
+selection/copy. More work up front, far easier to make look right.
+
+### User list
+- Grouped by highest prefix: Owners / Admins / Ops / Half-ops / Voiced / Members (empty groups hidden),
+  header shows count. Alphabetical within a group (using the server's CASEMAPPING).
+- Away users dimmed (via `away-notify`).
+- Double-click opens a DM; right-click menu (whois, DM, op actions when permitted).
+
+---
+
+## Theme — "wIRC Dark"
+
+FlatLaf custom theme: `WircDarkLaf extends FlatDarkLaf` with a `WircDarkLaf.properties` file overriding
+colours and arcs. Darcula, One Dark, Nord and a light theme selectable in settings later.
+
+| Token            | Value      | Use                                        |
+|------------------|------------|--------------------------------------------|
+| rail             | `#17181c`  | server rail                                |
+| sidebar          | `#1f2126`  | channel sidebar, user list                 |
+| chat             | `#26282e`  | chat area                                  |
+| hover            | `#2c2f36`  | message hover, list hover                  |
+| selected         | `#2f323a`  | selected channel, input field              |
+| text             | `#dbdee1`  | normal text                                |
+| text-muted       | `#8e939c`  | channel names, topic                       |
+| text-faint       | `#7d828c`  | timestamps, group headers                  |
+| **accent**       | `#F26B1D`  | hotrod orange: badges, active node, mention bar, focus |
+
+Arcs: 6px list rows, 10px input/buttons, 14px active server node. Font: system UI font
+(Segoe UI on Windows, SF on macOS) via FlatLaf defaults.
+
+---
+
+## Architecture
+
+```
+com.wisteso.wirc
+├── launcher     Launcher (Java 8 bytecode) — version check, then starts App
+├── App          bootstraps: config, theme, main window
+├── irc          protocol layer — no Swing imports
+│   ├── IrcMessage        parse/serialize: @tags :prefix COMMAND params :trailing
+│   ├── IrcConnection     socket (TLS or plain), reader thread, rate-limited writer queue
+│   ├── CapNegotiator     CAP LS 302 / REQ / ACK / END
+│   ├── Sasl              PLAIN (EXTERNAL later)
+│   ├── ISupport          005: PREFIX, CHANTYPES, CASEMAPPING, NETWORK, …
+│   └── IrcEvent*         typed events (sealed interface + records)
+├── model        Network, Channel, Query, Member, Buffer/Line — owned by the EDT
+├── config       Settings + NetworkConfig records, JSON load/save in ~/.wirc/
+├── log          ChatLogger (plain text, daily files), BacklogReader (last 100 lines)
+└── ui           MainWindow, ServerRail, ChannelSidebar, ChatPanel/MessageView, UserListPanel,
+                 InputBar, theme/WircDarkLaf
+```
+
+### Threading
+- Each connection's reader and writer run on **virtual threads**.
+- The reader parses lines into `IrcMessage`, turns them into `IrcEvent`s and posts them to the EDT
+  (`SwingUtilities.invokeLater`). **The model is only touched on the EDT**, so it needs no locking.
+- Outgoing lines go through a queue with simple flood protection (token bucket, e.g. burst 5,
+  then 1 line / 2 s).
+
+### IRC v1 feature set
+- TLS by default (port 6697), plain allowed (6667). Accept-invalid-cert option per network (off).
+- Registration: `CAP LS 302`, `NICK`/`USER`, SASL PLAIN, nick-in-use fallback (`nick_`, `nick__`).
+- IRCv3 caps when offered: `server-time`, `message-tags`, `multi-prefix`, `away-notify`,
+  `account-notify`, `extended-join`, `chghost`, `echo-message`, `batch`, `cap-notify`, `sasl`.
+- PING/PONG, auto-reconnect with backoff, re-join channels after reconnect.
+- CTCP: ACTION, VERSION, PING, TIME. Others ignored.
+- Commands: `/join /part /msg /query /me /nick /topic /mode /kick /ban /whois /away /quit /raw` (+ aliases).
+
+---
+
+## Files in `~/.wirc/`
+
+```
+~/.wirc/
+├── settings.json      UI and general preferences (theme, timestamps, notifications, window bounds)
+├── networks.json      networks: servers, ports, TLS, nick(s), SASL credentials, pinned channels, rail order
+├── icons/             custom server node images
+└── logs/<network>/<channel-or-nick>/YYYY-MM-DD.log
+```
+
+- Passwords are stored in plain text in `networks.json` in v1. On creation the file's permissions are
+  restricted to the current user (POSIX perms on macOS/Linux, ACL on Windows). Optional master password later.
+- Logs are UTF-8 plain text: `[2026-12-02T14:02:11] <kestrel> message`. When a buffer opens, the last
+  100 lines are loaded as backlog.
+- Channel/nick names in paths are sanitised (`/ \ : * ? " < > |` and leading dots replaced).
+
+---
+
+## Keyboard
+
+| Keys               | Action                         |
+|--------------------|--------------------------------|
+| Ctrl+K             | quick switcher (fuzzy)         |
+| Alt+↑ / Alt+↓      | previous / next buffer         |
+| Ctrl+Alt+↑ / ↓     | previous / next network        |
+| Alt+Shift+↑ / ↓    | previous / next unread buffer  |
+| Tab                | nick completion                |
+| ↑ / ↓ (in input)   | input history                  |
+| Ctrl+W             | close/part current buffer      |
+
+## Notifications
+
+Desktop notification (system tray `TrayIcon.displayMessage` on Windows) and optional sound on mention or DM
+while the window is unfocused. Optional minimise/close to tray.
+
+---
+
+## Milestones
+
+1. **Skeleton** — Maven build, launcher, themed empty window with the four regions.
+2. **Protocol** — `IrcMessage` parser + tests, `IrcConnection`, registration, CAP/SASL, Status buffer.
+3. **Core UI** — server rail, sidebar, `MessageView`, input bar, user list, joining/chatting/DMs.
+4. **Persistence** — settings/networks JSON, network editor dialog, logs + backlog.
+5. **Comfort** — notifications, tray, quick switcher, keyboard shortcuts, mIRC formatting, unread tracking.
+6. **Polish** — macOS pass, theme variants, server icon generation, release jar on GitHub.

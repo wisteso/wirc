@@ -1,0 +1,15 @@
+target/
+
+# IDEs
+.idea/
+*.iml
+.classpath
+.project
+.settings/
+.vscode/
+out/
+bin/
+
+# OS
+.DS_Store
+Thumbs.db

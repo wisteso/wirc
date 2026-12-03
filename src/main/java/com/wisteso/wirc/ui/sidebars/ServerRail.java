@@ -2,6 +2,7 @@ package com.wisteso.wirc.ui.sidebars;
 
 import com.wisteso.wirc.irc.session.SessionState;
 import com.wisteso.wirc.model.Network;
+import com.wisteso.wirc.ui.theme.NetworkIcons;
 import com.wisteso.wirc.ui.theme.Palette;
 import java.awt.BasicStroke;
 import java.awt.Cursor;
@@ -17,6 +18,7 @@ import java.awt.event.MouseEvent;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
+import java.util.Optional;
 import javax.swing.JComponent;
 import javax.swing.JMenuItem;
 import javax.swing.JPopupMenu;
@@ -47,6 +49,8 @@ public class ServerRail extends JComponent {
     static final int NODE_ARC = 32;
     static final int GAP = 8;
     static final int TOP = 12;
+    /** How strongly a logo shows while its network isn't connected. */
+    static final float DISCONNECTED_ALPHA = 0.45f;
 
     /** A node on the rail; {@code network} is null for the "add network" node. */
     private record Slot(Network network, Rectangle bounds) {
@@ -220,20 +224,31 @@ public class ServerRail extends JComponent {
         }
 
         int arc = isSelected || hovered ? NODE_ARC : NODE;
-        g2.setColor(isSelected || hovered ? Palette.accent() : Palette.selected());
-        g2.fillRoundRect(r.x, r.y, NODE, NODE, arc, arc);
-
-        g2.setFont(getFont().deriveFont(Font.BOLD, 15f));
-        g2.setColor(isSelected || hovered ? Palette.onAccent() : connected ? Palette.text() : Palette.textFaint());
-        String initials = initials(network.name());
-        FontMetrics fm = g2.getFontMetrics();
-        g2.drawString(initials, r.x + (NODE - fm.stringWidth(initials)) / 2,
-                r.y + (NODE - fm.getHeight()) / 2 + fm.getAscent());
+        Optional<String> icon = NetworkIcons.iconFor(network.session().config().server().host());
+        if (icon.isPresent()) {
+            // Logos keep their own colours; the shape and the pill show hover and selection.
+            NetworkIcons.paintNode(g2, icon.get(), r.x, r.y, NODE, arc, Palette.selected(),
+                    connected ? 1f : DISCONNECTED_ALPHA);
+        } else {
+            paintInitials(g2, network, r, arc, isSelected || hovered, connected);
+        }
 
         int mentions = network.mentions();
         if (mentions > 0) {
             paintBadge(g2, r, mentions);
         }
+    }
+
+    private void paintInitials(Graphics2D g2, Network network, Rectangle r, int arc, boolean lit, boolean connected) {
+        g2.setColor(lit ? Palette.accent() : Palette.selected());
+        g2.fillRoundRect(r.x, r.y, NODE, NODE, arc, arc);
+
+        g2.setFont(getFont().deriveFont(Font.BOLD, 15f));
+        g2.setColor(lit ? Palette.onAccent() : connected ? Palette.text() : Palette.textFaint());
+        String initials = initials(network.name());
+        FontMetrics fm = g2.getFontMetrics();
+        g2.drawString(initials, r.x + (NODE - fm.stringWidth(initials)) / 2,
+                r.y + (NODE - fm.getHeight()) / 2 + fm.getAscent());
     }
 
     /** Mention count in the bottom-right corner, cut out of the rail background. */
@@ -273,7 +288,7 @@ public class ServerRail extends JComponent {
     }
 
     /**
-     * Placeholder until server icons are designed: first letters of the first two words
+     * For networks without a logo: first letters of the first two words
      * ("Libera.Chat" gives "LC"), or the first two letters of a single word ("OFTC" gives "OF").
      */
     static String initials(String name) {

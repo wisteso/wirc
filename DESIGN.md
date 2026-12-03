@@ -56,8 +56,11 @@ It is the only class not compiled for Java 25 and must stay tiny and dependency-
 ```
 
 ### Server rail (far left)
-- One round node per network. Shows a custom image if set, otherwise initials on an auto-generated colour
-  (generation rules TBD).
+- One round node per network. Well-known networks get their logo, picked by server host
+  (`*.libera.chat`, `*.freenode.net`, `*.undernet.org`, `*.hybridirc.com`, `*.skychatz.org`,
+  `*.chatlife.net`); others show initials. Logos fade while disconnected. Later: a custom image per network.
+  - Source art is in `art/servers`; `tools/MakeNetworkIcons.java` turns it into the 96 px icons the
+    app ships. Steps for adding a logo are in `art/servers/README.md`.
 - Active node morphs from circle to rounded square (hover too), Discord-style.
 - Left-edge pill: short = unread activity, tall = selected.
 - Badge with the count of unread mentions/DMs, in the accent colour.

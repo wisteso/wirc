@@ -58,6 +58,19 @@ public final class ISupport {
         return PrefixModes.parse(tokens.get("PREFIX"));
     }
 
+    /**
+     * The four CHANMODES groups: list modes (always take an argument), modes that always take one,
+     * modes that take one only when set, and modes that never do.
+     */
+    public List<String> chanModes() {
+        String[] groups = tokens.getOrDefault("CHANMODES", "beI,k,l,imnpst").split(",", -1);
+        String[] four = {"", "", "", ""};
+        for (int i = 0; i < Math.min(4, groups.length); i++) {
+            four[i] = groups[i];
+        }
+        return List.of(four);
+    }
+
     public String channelTypes() {
         return tokens.getOrDefault("CHANTYPES", "#&");
     }

@@ -140,6 +140,13 @@ public final class IrcSession {
         return true;
     }
 
+    /** Sends a message the client generates by itself (CTCP replies, rejoins) without reporting it as Sent. */
+    public synchronized void sendQuietly(IrcMessage message) {
+        if (connection != null && state == SessionState.CONNECTED) {
+            connection.send(message.toLine());
+        }
+    }
+
     // ---- connection lifecycle ----
 
     private void startConnection() {

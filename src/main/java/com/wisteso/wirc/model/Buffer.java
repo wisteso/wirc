@@ -6,22 +6,31 @@ import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.function.Consumer;
 
 /**
- * The scrollback of one window: Status, a channel or a direct message. Only used on the UI thread.
+ * The scrollback of one window: Status, a channel or a direct message, plus its unread state.
+ * Only used on the UI thread.
  */
-public final class Buffer {
+public class Buffer {
 
     public enum Kind { STATUS, CHANNEL, QUERY }
 
     static final int MAX_LINES = 5_000;
 
     private final Kind kind;
-    private final String name;
+    private final Runnable onChange;
     private final List<Line> lines = new ArrayList<>();
     private final List<Consumer<Line>> listeners = new CopyOnWriteArrayList<>();
+    private String name;
+    private boolean active;
+    private boolean unread;
+    private int mentions;
 
-    public Buffer(Kind kind, String name) {
+    /**
+     * @param onChange called when the name, unread state or (for channels) members or topic change
+     */
+    public Buffer(Kind kind, String name, Runnable onChange) {
         this.kind = kind;
         this.name = name;
+        this.onChange = onChange;
     }
 
     public Kind kind() {
@@ -32,10 +41,26 @@ public final class Buffer {
         return name;
     }
 
+    /** Used when the other side of a direct message changes nick. */
+    public void rename(String newName) {
+        this.name = newName;
+        changed();
+    }
+
     public void add(Line line) {
         lines.add(line);
         if (lines.size() > MAX_LINES) {
             lines.subList(0, lines.size() - MAX_LINES).clear();
+        }
+        if (!active && line.isChat() && !line.self()) {
+            boolean mention = line.highlight() || kind == Kind.QUERY;
+            if (!unread || mention) {
+                unread = true;
+                if (mention) {
+                    mentions++;
+                }
+                changed();
+            }
         }
         for (Consumer<Line> listener : listeners) {
             listener.accept(line);
@@ -54,5 +79,29 @@ public final class Buffer {
 
     public void removeListener(Consumer<Line> listener) {
         listeners.remove(listener);
+    }
+
+    /** The buffer the user is looking at doesn't collect unread messages. Activating it marks it read. */
+    public void setActive(boolean active) {
+        this.active = active;
+        if (active && (unread || mentions > 0)) {
+            unread = false;
+            mentions = 0;
+            changed();
+        }
+    }
+
+    /** New messages since the user last looked. */
+    public boolean isUnread() {
+        return unread;
+    }
+
+    /** Mentions of the user's nick (or, in direct messages, any message) since the user last looked. */
+    public int mentions() {
+        return mentions;
+    }
+
+    protected void changed() {
+        onChange.run();
     }
 }

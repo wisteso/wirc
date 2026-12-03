@@ -1,8 +1,10 @@
-package com.wisteso.wirc.model;
+package com.wisteso.wirc.core;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 
 import com.wisteso.wirc.irc.protocol.IrcMessage;
+import com.wisteso.wirc.model.Line;
+import com.wisteso.wirc.model.LineKind;
 import java.time.Instant;
 import org.junit.jupiter.api.Test;
 
@@ -30,23 +32,27 @@ class StatusFormatterTest {
     }
 
     @Test
-    void noticesShowTheSender() {
+    void noticesKeepTheSender() {
         Line line = format(":NickServ!s@services NOTICE wirc :This nickname is registered");
-        assertEquals("-NickServ- This nickname is registered", line.text());
+        assertEquals("NickServ", line.nick());
+        assertEquals("This nickname is registered", line.text());
         assertEquals(LineKind.NOTICE, line.kind());
     }
 
     @Test
-    void actionsAndMessages() {
-        assertEquals("[#a] * kestrel waves", format(":kestrel!u@h PRIVMSG #a :\u0001ACTION waves\u0001").text());
-        assertEquals("[#a] <kestrel> hi", format(":kestrel!u@h PRIVMSG #a :hi").text());
-        assertEquals("kestrel sent a CTCP VERSION request", format(":kestrel!u@h PRIVMSG wirc :\u0001VERSION\u0001").text());
+    void usesServerTime() {
+        Line line = format("@time=2026-12-02T14:02:00Z :srv 372 wirc :- hi");
+        assertEquals(Instant.parse("2026-12-02T14:02:00Z"), line.time());
     }
 
     @Test
-    void usesServerTime() {
-        Line line = format("@time=2026-12-02T14:02:00Z :a!b@c JOIN #wirc");
-        assertEquals(Instant.parse("2026-12-02T14:02:00Z"), line.time());
-        assertEquals("a joined #wirc", line.text());
+    void highlighter() {
+        var rfc = com.wisteso.wirc.irc.protocol.CaseMapping.RFC1459;
+        assertEquals(true, Highlighter.mentions("wisteso: hi", "Wisteso", rfc));
+        assertEquals(true, Highlighter.mentions("hi wisteso!", "wisteso", rfc));
+        assertEquals(true, Highlighter.mentions("ping [w]", "{W}", rfc));
+        assertEquals(false, Highlighter.mentions("wistesobot says hi", "wisteso", rfc));
+        assertEquals(false, Highlighter.mentions("_wisteso", "wisteso", rfc));
+        assertEquals(true, Highlighter.mentions("x wisteso wistesob", "wisteso", rfc));
     }
 }

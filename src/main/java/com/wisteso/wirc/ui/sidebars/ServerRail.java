@@ -1,4 +1,4 @@
-package com.wisteso.wirc.ui;
+package com.wisteso.wirc.ui.sidebars;
 
 import com.wisteso.wirc.irc.session.SessionState;
 import com.wisteso.wirc.model.Network;
@@ -207,9 +207,9 @@ public class ServerRail extends JComponent {
         boolean isSelected = network == selected;
         boolean connected = network.session().state() == SessionState.CONNECTED;
 
-        // Pill on the left edge: tall when selected, short on hover.
-        if (isSelected || hovered) {
-            int h = isSelected ? 40 : 20;
+        // Pill on the left edge: tall when selected, medium on hover, short when there's something unread.
+        if (isSelected || hovered || network.hasUnread()) {
+            int h = isSelected ? 40 : hovered ? 20 : 8;
             g2.setColor(Palette.text());
             g2.fillRoundRect(-4, r.y + (NODE - h) / 2, 8, h, 8, 8);
         }
@@ -224,6 +224,28 @@ public class ServerRail extends JComponent {
         FontMetrics fm = g2.getFontMetrics();
         g2.drawString(initials, r.x + (NODE - fm.stringWidth(initials)) / 2,
                 r.y + (NODE - fm.getHeight()) / 2 + fm.getAscent());
+
+        int mentions = network.mentions();
+        if (mentions > 0) {
+            paintBadge(g2, r, mentions);
+        }
+    }
+
+    /** Mention count in the bottom-right corner, cut out of the rail background. */
+    private void paintBadge(Graphics2D g2, Rectangle r, int mentions) {
+        String count = mentions > 99 ? "99+" : String.valueOf(mentions);
+        g2.setFont(getFont().deriveFont(Font.BOLD, 11f));
+        FontMetrics fm = g2.getFontMetrics();
+        int h = 16;
+        int w = Math.max(h, fm.stringWidth(count) + 8);
+        int x = r.x + NODE - w + 4;
+        int y = r.y + NODE - h + 4;
+        g2.setColor(Palette.rail());
+        g2.fillRoundRect(x - 3, y - 3, w + 6, h + 6, h + 6, h + 6);
+        g2.setColor(Palette.accent());
+        g2.fillRoundRect(x, y, w, h, h, h);
+        g2.setColor(Palette.onAccent());
+        g2.drawString(count, x + (w - fm.stringWidth(count)) / 2, y + (h - fm.getHeight()) / 2 + fm.getAscent());
     }
 
     private void paintSeparator(Graphics2D g2, int y) {

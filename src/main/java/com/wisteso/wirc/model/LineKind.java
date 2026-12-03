@@ -2,16 +2,18 @@ package com.wisteso.wirc.model;
 
 /** What sort of line it is; decides how it's drawn. */
 public enum LineKind {
-    /** Client status, e.g. "Connecting to …", joins and parts. */
+    /** A chat message (PRIVMSG). */
+    MESSAGE,
+    /** A /me action. */
+    ACTION,
+    /** A NOTICE. */
+    NOTICE,
+    /** Client status and channel events: "Connecting…", joins, parts, topic changes. */
     INFO,
     /** Something went wrong. */
     WARNING,
     /** Server replies such as the MOTD. */
     SERVER,
-    /** A NOTICE. */
-    NOTICE,
-    /** A chat message (PRIVMSG). */
-    MESSAGE,
-    /** Something the user sent. */
+    /** A raw line the user sent with /raw. */
     OUTGOING
 }

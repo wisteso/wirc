@@ -129,19 +129,24 @@ com.wisteso.wirc
 ├── App          bootstraps: config, theme, main window
 ├── irc          IRC itself — no Swing imports
 │   ├── protocol  IrcMessage (parse/serialize @tags :source COMMAND params), Source, Numerics,
-│   │             ISupport (005 tokens), CaseMapping, PrefixModes
+│   │             ISupport (005 tokens), CaseMapping, PrefixModes, ModeChange, Ctcp, Formatting
 │   ├── net       IrcConnection (plain/TLS socket, reader + writer virtual threads, keep-alive PING),
 │   │             FloodControl (token bucket), LineDecoder (UTF-8, Windows-1252 fallback), ServerAddress
 │   └── session   IrcSession (registration, CAP, SASL PLAIN, nick fallback, PING, reconnect back-off),
 │                 SessionConfig, SessionEvent (sealed: StateChanged, Info, Received, …), SessionState
-├── model        Network (session + buffers), Buffer, Line, StatusFormatter — used on the EDT only
-├── command      CommandLine (/name args), CommandDispatcher (runs what the user typed)
+├── core         EventRouter (session events → buffers, members, topics, CTCP replies, rejoin),
+│                StatusFormatter, Highlighter (nick mentions), ClientInfo (name, version)
+├── model        Network, Buffer (lines + unread/mentions), Channel (members, topic), Member, Line, LineKind
+│                — data only, used on the EDT only
+├── command      CommandLine (/name args), CommandDispatcher (runs what the user typed), MessageSplitter
 ├── config       Settings + network list, JSON load/save in ~/.wirc/            (milestone 4)
 ├── log          ChatLogger (plain text, daily files), BacklogReader (last 100) (milestone 4)
-└── ui           MainWindow and its columns: ServerRail, ChannelSidebar, ChatPanel, UserListPanel
+└── ui           MainWindow: owns the networks and decides what each column shows
+    ├── chat        ChatPanel (header, messages, input with Tab completion), MessageView, MessageRow, UrlFinder
+    ├── sidebars    ServerRail, ChannelSidebar, UserListPanel
     ├── components  reusable widgets: Surface, HeaderBar, SidebarItem
     ├── dialogs     AddNetworkDialog
-    └── theme       WircDarkLaf (+ .properties), Palette
+    └── theme       WircDarkLaf (+ .properties), Palette, NickColors
 ```
 
 Packages are split into themed sub-packages (`core`, `net`, `ui`, …) once they collect classes that do
@@ -206,9 +211,9 @@ while the window is unfocused. Optional minimise/close to tray.
 ## Milestones
 
 1. **Skeleton** — Maven build, launcher, themed empty window with the four regions. *(done)*
-2. **Protocol** — `IrcMessage` parser + tests, `IrcConnection`, registration, CAP/SASL, Status buffer. *(done:
-   the Status buffer uses an interim `PlainBufferView`; channel messages show up in Status until milestone 3)*
-3. **Core UI** — server rail, sidebar, `MessageView`, input bar, user list, joining/chatting/DMs.
+2. **Protocol** — `IrcMessage` parser + tests, `IrcConnection`, registration, CAP/SASL, Status buffer. *(done)*
+3. **Core UI** — server rail, sidebar, `MessageView`, input bar, user list, joining/chatting/DMs. *(done;
+   pinned channels need saved settings and arrive with milestone 4)*
 4. **Persistence** — settings/networks JSON, network editor dialog, logs + backlog.
 5. **Comfort** — notifications, tray, quick switcher, keyboard shortcuts, mIRC formatting, unread tracking.
 6. **Polish** — macOS pass, theme variants, server icon generation, release jar on GitHub.

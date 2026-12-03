@@ -1,32 +1,40 @@
 package com.wisteso.wirc.model;
 
-import com.wisteso.wirc.irc.protocol.Numerics;
 import com.wisteso.wirc.irc.session.IrcSession;
-import com.wisteso.wirc.irc.session.SessionConfig;
-import com.wisteso.wirc.irc.session.SessionEvent;
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
+import java.util.Set;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.Executor;
 
 /**
- * A network the user added: its name, its IRC session and its buffers. Session events arrive on the
- * thread of {@code uiExecutor}, so the buffers are only touched there.
+ * A network the user added: its IRC session, the Status buffer, and its channels and direct messages.
+ * Only used on the UI thread; {@code core.EventRouter} keeps it up to date from the session's events.
  */
 public final class Network {
 
     private final String customName;
     private final IrcSession session;
-    private final Buffer status = new Buffer(Buffer.Kind.STATUS, "Status");
+    private final Executor uiExecutor;
+    private final Buffer status;
+    private final List<Buffer> buffers = new ArrayList<>();
     private final List<Runnable> changeListeners = new CopyOnWriteArrayList<>();
+    private final Set<String> expectedJoins = new HashSet<>();
+    private Buffer selectRequest;
+    private boolean changePending;
 
     /**
      * @param customName the name the user gave this network, or null to use the name the server
      *                   announces (ISUPPORT NETWORK), falling back to one made from the host
      */
-    public Network(String customName, SessionConfig config, Executor uiExecutor) {
+    public Network(String customName, IrcSession session, Executor uiExecutor) {
         this.customName = customName == null || customName.isBlank() ? null : customName.strip();
-        this.session = new IrcSession(config, uiExecutor, this::onEvent);
+        this.session = session;
+        this.uiExecutor = uiExecutor;
+        this.status = new Buffer(Buffer.Kind.STATUS, "Status", this::changed);
     }
 
     public String name() {
@@ -55,29 +63,147 @@ public final class Network {
         return status;
     }
 
-    /** Called when the connection state or our nick changes. */
+    /** Case-folds a nick or channel name the way this server does. */
+    public String fold(String name) {
+        return session.isupport().caseMapping().toLower(name);
+    }
+
+    public boolean isChannelName(String target) {
+        return session.isupport().isChannel(target);
+    }
+
+    // ---- buffers ----
+
+    /** Channels, sorted by name. */
+    public List<Channel> channels() {
+        return buffers.stream()
+                .filter(Channel.class::isInstance)
+                .map(Channel.class::cast)
+                .sorted(Comparator.comparing(c -> fold(c.name())))
+                .toList();
+    }
+
+    /** Direct messages, sorted by nick. */
+    public List<Buffer> queries() {
+        return buffers.stream()
+                .filter(b -> b.kind() == Buffer.Kind.QUERY)
+                .sorted(Comparator.comparing(b -> fold(b.name())))
+                .toList();
+    }
+
+    public Channel channel(String name) {
+        String folded = fold(name);
+        for (Buffer b : buffers) {
+            if (b instanceof Channel c && fold(c.name()).equals(folded)) {
+                return c;
+            }
+        }
+        return null;
+    }
+
+    public Channel channelOrCreate(String name) {
+        Channel channel = channel(name);
+        if (channel == null) {
+            channel = new Channel(name, this::changed, this::fold);
+            buffers.add(channel);
+            changed();
+        }
+        return channel;
+    }
+
+    public Buffer query(String nick) {
+        String folded = fold(nick);
+        for (Buffer b : buffers) {
+            if (b.kind() == Buffer.Kind.QUERY && fold(b.name()).equals(folded)) {
+                return b;
+            }
+        }
+        return null;
+    }
+
+    public Buffer queryOrCreate(String nick) {
+        Buffer query = query(nick);
+        if (query == null) {
+            query = new Buffer(Buffer.Kind.QUERY, nick, this::changed);
+            buffers.add(query);
+            changed();
+        }
+        return query;
+    }
+
+    /** The channel or direct message with this name, or null. */
+    public Buffer find(String name) {
+        Channel channel = channel(name);
+        return channel != null ? channel : query(name);
+    }
+
+    public boolean contains(Buffer buffer) {
+        return buffer == status || buffers.contains(buffer);
+    }
+
+    public void remove(Buffer buffer) {
+        if (buffers.remove(buffer)) {
+            changed();
+        }
+    }
+
+    /** Mentions waiting in all of this network's buffers. */
+    public int mentions() {
+        int total = status.mentions();
+        for (Buffer b : buffers) {
+            total += b.mentions();
+        }
+        return total;
+    }
+
+    public boolean hasUnread() {
+        return status.isUnread() || buffers.stream().anyMatch(Buffer::isUnread);
+    }
+
+    // ---- requests from commands to the UI ----
+
+    /** Remembers that the user asked to join these channels (comma-separated), so the UI shows them once joined. */
+    public void expectJoin(String channels) {
+        for (String channel : channels.split(",")) {
+            if (!channel.isBlank()) {
+                expectedJoins.add(fold(channel.strip()));
+            }
+        }
+    }
+
+    public boolean takeExpectedJoin(String channel) {
+        return expectedJoins.remove(fold(channel));
+    }
+
+    /** Asks the UI to show this buffer. */
+    public void requestSelect(Buffer buffer) {
+        selectRequest = buffer;
+        changed();
+    }
+
+    /** The buffer the UI was asked to show, if any; clears the request. */
+    public Buffer takeSelectRequest() {
+        Buffer request = selectRequest;
+        selectRequest = null;
+        return request;
+    }
+
+    // ---- change notification ----
+
+    /** Called when anything the UI shows about this network changes. */
     public void addChangeListener(Runnable listener) {
         changeListeners.add(listener);
     }
 
-    private void onEvent(SessionEvent event) {
-        switch (event) {
-            case SessionEvent.Info e -> status.add(Line.of(LineKind.INFO, e.text()));
-            case SessionEvent.Warning e -> status.add(Line.of(LineKind.WARNING, e.text()));
-            case SessionEvent.Received e -> {
-                status.add(StatusFormatter.format(e.message()));
-                if (e.message().command().equals(Numerics.RPL_ISUPPORT)) {
-                    fireChanged(); // may have announced the network's name
-                }
-            }
-            case SessionEvent.Sent e -> status.add(Line.of(LineKind.OUTGOING, "→ " + e.message().toLine()));
-            case SessionEvent.StateChanged e -> fireChanged();
-            case SessionEvent.Registered e -> fireChanged();
-            case SessionEvent.NickChanged e -> fireChanged();
+    /** Notifies listeners once per batch of changes (events often come in bursts, e.g. NAMES). */
+    public void changed() {
+        if (changePending) {
+            return;
         }
-    }
-
-    private void fireChanged() {
-        changeListeners.forEach(Runnable::run);
+        changePending = true;
+        uiExecutor.execute(() -> {
+            changePending = false;
+            changeListeners.forEach(Runnable::run);
+        });
     }
 }

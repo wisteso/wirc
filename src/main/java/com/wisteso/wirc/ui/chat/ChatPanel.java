@@ -2,6 +2,7 @@ package com.wisteso.wirc.ui.chat;
 
 import com.formdev.flatlaf.FlatClientProperties;
 import com.wisteso.wirc.model.Buffer;
+import com.wisteso.wirc.ui.components.ChannelName;
 import com.wisteso.wirc.ui.components.HeaderBar;
 import com.wisteso.wirc.ui.components.Surface;
 import com.wisteso.wirc.ui.theme.Palette;
@@ -42,6 +43,7 @@ public class ChatPanel extends Surface {
     private final JPanel center = new JPanel(cards);
     private final MessageView messages = new MessageView();
     private final JTextField input = new JTextField();
+    private final TypingIndicator typing = new TypingIndicator();
     private final List<String> history = new ArrayList<>();
     private int historyIndex;
     private final NickCompletion completion = new NickCompletion();
@@ -101,6 +103,7 @@ public class ChatPanel extends Surface {
 
     public void showEmpty() {
         messages.setBuffer(null);
+        typing.setBuffer(null);
         glyph.setText("");
         title.setText("");
         topic.setText("");
@@ -114,6 +117,7 @@ public class ChatPanel extends Surface {
      */
     public void showBuffer(Buffer buffer, String topicText) {
         messages.setBuffer(buffer);
+        typing.setBuffer(buffer);
         updateHeader(buffer, topicText);
         input.setEnabled(true);
         cards.show(center, BUFFER);
@@ -129,9 +133,9 @@ public class ChatPanel extends Surface {
                 input.putClientProperty(FlatClientProperties.PLACEHOLDER_TEXT, "Type a /command, e.g. /join #channel");
             }
             case CHANNEL -> {
-                boolean hash = name.startsWith("#");
-                glyph.setText(hash ? "#" : "");
-                title.setText(hash ? name.substring(1) : name);
+                ChannelName split = ChannelName.split(name);
+                glyph.setText(split.prefix());
+                title.setText(split.rest());
                 input.putClientProperty(FlatClientProperties.PLACEHOLDER_TEXT, "Message " + name);
             }
             case QUERY -> {
@@ -186,7 +190,7 @@ public class ChatPanel extends Surface {
     private JPanel createInputBar() {
         JPanel bar = new JPanel(new BorderLayout());
         bar.setOpaque(false);
-        bar.setBorder(BorderFactory.createEmptyBorder(4, 16, 20, 16));
+        bar.setBorder(BorderFactory.createEmptyBorder(4, 16, 0, 16)); // the typing line fills the gap below
 
         input.putClientProperty(FlatClientProperties.STYLE,
                 "background: $wirc.input.background; arc: 10; borderWidth: 0; focusWidth: 0; innerFocusWidth: 0;"
@@ -219,6 +223,7 @@ public class ChatPanel extends Surface {
             }
         });
         bar.add(input, BorderLayout.CENTER);
+        bar.add(typing, BorderLayout.SOUTH);
         return bar;
     }
 

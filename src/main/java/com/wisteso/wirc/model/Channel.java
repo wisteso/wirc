@@ -17,6 +17,7 @@ public final class Channel extends Buffer {
     private String topic = "";
     private boolean joined;
     private boolean rejoin;
+    private boolean pinned;
 
     public Channel(String name, Runnable onChange, UnaryOperator<String> fold) {
         super(Kind.CHANNEL, name, onChange);
@@ -39,6 +40,16 @@ public final class Channel extends Buffer {
 
     public void setJoined(boolean joined) {
         this.joined = joined;
+        changed();
+    }
+
+    /** Pinned channels stay in the list when we're not in them, and are joined on connect. */
+    public boolean isPinned() {
+        return pinned;
+    }
+
+    public void setPinned(boolean pinned) {
+        this.pinned = pinned;
         changed();
     }
 

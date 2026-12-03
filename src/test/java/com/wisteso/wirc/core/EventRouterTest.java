@@ -17,6 +17,7 @@ import com.wisteso.wirc.model.Channel;
 import com.wisteso.wirc.model.Line;
 import com.wisteso.wirc.model.LineKind;
 import com.wisteso.wirc.model.Network;
+import java.time.Instant;
 import java.util.List;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -134,6 +135,22 @@ class EventRouterTest {
     }
 
     @Test
+    void pinnedChannelsStayListedAfterLeaving() {
+        Channel channel = joinedJava();
+        channel.setPinned(true);
+        receive(":me!u@h PART #java :bye");
+        assertSame(channel, network.channel("#java"));
+        assertFalse(channel.isJoined());
+        assertEquals(0, channel.memberCount());
+
+        Channel unpinned = network.channelOrCreate("#other");
+        receive(":me!u@h JOIN #other");
+        receive(":me!u@h PART #other");
+        assertNull(network.channel("#other"));
+        assertFalse(network.contains(unpinned));
+    }
+
+    @Test
     void topicIsTracked() {
         Channel channel = joinedJava();
         receive(":srv 332 me #java :Java help");
@@ -163,12 +180,61 @@ class EventRouterTest {
     }
 
     @Test
+    void ownMessagesToNickServHideThePassword() {
+        receive(":me!u@h PRIVMSG NickServ :IDENTIFY me secret");
+        assertEquals("IDENTIFY me " + ServicesPasswords.MASK, last(network.query("NickServ")).text());
+        assertEquals("REGISTER " + ServicesPasswords.MASK + " me@example.com",
+                ServicesPasswords.mask("nickserv", "REGISTER hunter2 me@example.com"));
+        assertEquals("GHOST me", ServicesPasswords.mask("NickServ", "GHOST me"));
+        assertEquals("GHOST me " + ServicesPasswords.MASK, ServicesPasswords.mask("NickServ", "GHOST me pw"));
+        assertEquals("IDENTIFY secret", ServicesPasswords.mask("ChanServ", "IDENTIFY secret"));
+        assertEquals("INFO me", ServicesPasswords.mask("NickServ", "INFO me"));
+    }
+
+    @Test
     void numericsAboutABufferGoThere() {
         Channel channel = joinedJava();
         receive(":srv 404 me #java :Cannot send to channel");
         assertEquals(LineKind.WARNING, last(channel).kind());
         receive(":srv 401 me ghost :No such nick");
         assertEquals("ghost No such nick", last(network.status()).text());
+    }
+
+    @Test
+    void typingNotificationsAndBatchMarkersAreNotShown() {
+        Channel channel = joinedJava();
+        int statusBefore = network.status().lines().size();
+        int channelBefore = channel.lines().size();
+        receive("@+typing=active :plain!u@h TAGMSG #java");
+        receive("@+draft/react=lol;+draft/reply=abc :plain!u@h TAGMSG #java");
+        receive(":srv BATCH +x1 netsplit irc.a irc.b");
+        receive(":srv BATCH -x1");
+        assertEquals(statusBefore, network.status().lines().size());
+        assertEquals(channelBefore, channel.lines().size());
+    }
+
+    @Test
+    void typingNotificationsTrackWhoIsTyping() {
+        Channel channel = joinedJava();
+        receive("@+typing=active :plain!u@h TAGMSG #java");
+        receive("@+draft/typing=active :op!u@h TAGMSG #java");
+        receive("@+typing=active :me!u@h TAGMSG #java"); // our own, echoed
+        assertEquals(List.of("plain", "op"), channel.typingNicks(Instant.now()));
+
+        receive(":plain!u@h PRIVMSG #java :sent it");
+        assertEquals(List.of("op"), channel.typingNicks(Instant.now()));
+        receive("@+typing=paused :op!u@h TAGMSG #java");
+        assertEquals(List.of(), channel.typingNicks(Instant.now()));
+
+        receive("@+typing=active :op!u@h TAGMSG #java");
+        assertEquals(List.of(), channel.typingNicks(Instant.now().plus(EventRouter.TYPING_LAPSE).plusSeconds(1)));
+
+        receive("@+typing=active :voiced!u@h TAGMSG #java");
+        receive(":voiced!u@h QUIT :bye");
+        assertEquals(List.of(), channel.typingNicks(Instant.now()));
+
+        receive("@+typing=active :kestrel!u@h TAGMSG me");
+        assertNull(network.query("kestrel")); // typing alone doesn't open a direct message
     }
 
     @Test

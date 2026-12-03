@@ -9,10 +9,10 @@ import java.util.Objects;
  * @param username       the ident/user name; blank means "same as the nick"
  * @param realName       shown in WHOIS; blank means "same as the nick"
  * @param serverPassword the server (PASS) password, or null
- * @param sasl           SASL login, or null to skip SASL
+ * @param login          account to log in to (SASL and/or NickServ), or null
  */
 public record SessionConfig(ServerAddress server, String nick, String username, String realName,
-                            String serverPassword, SaslCredentials sasl) {
+                            String serverPassword, AccountLogin login) {
 
     public SessionConfig {
         Objects.requireNonNull(server, "server");
@@ -38,6 +38,6 @@ public record SessionConfig(ServerAddress server, String nick, String username, 
     public String toString() {
         return "SessionConfig[server=" + server.describe() + ", nick=" + nick + ", username=" + username
                 + ", realName=" + realName + ", serverPassword=" + (serverPassword == null ? "none" : "***")
-                + ", sasl=" + sasl + "]";
+                + ", login=" + login + "]";
     }
 }

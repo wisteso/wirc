@@ -29,6 +29,10 @@ import javax.net.ssl.SSLHandshakeException;
  * SASL, NICK/USER), answers PINGs, tracks our nick and the server's ISUPPORT, and reconnects with
  * back-off when the connection drops.
  * <p>
+ * Logging in to the user's account: SASL PLAIN during registration when the server offers it, and/or
+ * {@code PRIVMSG NickServ :IDENTIFY account password} right after registration, as
+ * {@link AccountLogin.Method} says.
+ * <p>
  * Everything it has to say is reported as {@link SessionEvent}s, delivered through the executor given
  * to the constructor (the UI passes {@code SwingUtilities::invokeLater}). Internally, all state
  * changes happen while holding this object's lock.
@@ -46,7 +50,7 @@ public final class IrcSession {
 
     private static final int MAX_NICK_ATTEMPTS = 8;
 
-    private final SessionConfig config;
+    private volatile SessionConfig config;
     private final Executor eventExecutor;
     private final Consumer<SessionEvent> listener;
 
@@ -62,6 +66,9 @@ public final class IrcSession {
     private boolean userDisconnect;
     private boolean capNegotiating;
     private boolean saslInProgress;
+    private boolean loggedIn;
+    /** Our automatic IDENTIFY, echoed back by servers with echo-message; it's dropped instead of shown. */
+    private boolean identifyEchoPending;
     private int nickAttempts;
     private int reconnectAttempts;
     private Thread reconnectTimer;
@@ -75,6 +82,14 @@ public final class IrcSession {
 
     public SessionConfig config() {
         return config;
+    }
+
+    /** Replaces the settings; they're used from the next connection on. */
+    public synchronized void setConfig(SessionConfig newConfig) {
+        this.config = newConfig;
+        if (!state.isActive()) {
+            nick = newConfig.nick();
+        }
     }
 
     public SessionState state() {
@@ -184,6 +199,8 @@ public final class IrcSession {
         nick = config.nick();
         capNegotiating = false;
         saslInProgress = false;
+        loggedIn = false;
+        identifyEchoPending = false;
         nickAttempts = 0;
     }
 
@@ -314,8 +331,10 @@ public final class IrcSession {
                 reconnectAttempts = 0;
                 setState(SessionState.CONNECTED);
                 emit(new SessionEvent.Registered(nick));
+                identifyWithNickServ();
                 yield true;
             }
+            case "PRIVMSG" -> !isIdentifyEcho(msg);
             case Numerics.RPL_ISUPPORT -> {
                 isupport.update(msg);
                 yield true;
@@ -323,15 +342,17 @@ public final class IrcSession {
             case Numerics.ERR_NICKNAMEINUSE, Numerics.ERR_ERRONEUSNICKNAME,
                  Numerics.ERR_NICKCOLLISION, Numerics.ERR_UNAVAILRESOURCE -> onNickRejected(msg);
             case Numerics.RPL_SASLSUCCESS -> {
-                if (config.sasl() != null) {
-                    emit(new SessionEvent.Info("Logged in to account " + config.sasl().account() + "."));
+                loggedIn = true;
+                if (config.login() != null) {
+                    emit(new SessionEvent.Info("Logged in to account " + config.login().account() + " (SASL)."));
                 }
                 capEnd();
                 yield false;
             }
             case Numerics.ERR_SASLFAIL, Numerics.ERR_SASLTOOLONG, Numerics.ERR_NICKLOCKED -> {
+                boolean fallback = config.login() != null && config.login().method().triesNickServ();
                 emit(new SessionEvent.Warning("SASL login failed: " + msg.lastParam()
-                        + ". Continuing without logging in."));
+                        + (fallback ? ". Will try NickServ once connected." : ". Continuing without logging in.")));
                 capEnd();
                 yield false;
             }
@@ -398,7 +419,7 @@ public final class IrcSession {
                 }
                 if (capNegotiating) {
                     emit(new SessionEvent.Info("Server features enabled: " + String.join(", ", caps.split(" ")) + "."));
-                    if (enabledCaps.contains("sasl") && config.sasl() != null && !saslInProgress) {
+                    if (enabledCaps.contains("sasl") && canUseSaslPlain() && !saslInProgress) {
                         saslInProgress = true;
                         sendInternal(IrcMessage.of("AUTHENTICATE", "PLAIN"));
                     } else {
@@ -440,8 +461,9 @@ public final class IrcSession {
                 request.add(cap);
             }
         }
-        if (config.sasl() != null && !availableCaps.containsKey("sasl")) {
-            emit(new SessionEvent.Warning("This server doesn't support SASL login. Continuing without it."));
+        AccountLogin login = config.login();
+        if (login != null && login.method() == AccountLogin.Method.SASL && !canUseSaslPlain()) {
+            emit(new SessionEvent.Warning("This server doesn't support SASL login. Continuing without logging in."));
         }
         if (request.isEmpty()) {
             capEnd();
@@ -451,7 +473,7 @@ public final class IrcSession {
     }
 
     private boolean canUseSaslPlain() {
-        if (config.sasl() == null) {
+        if (config.login() == null || !config.login().method().triesSasl() || !availableCaps.containsKey("sasl")) {
             return false;
         }
         String mechanisms = availableCaps.get("sasl");
@@ -461,11 +483,33 @@ public final class IrcSession {
 
     private void handleAuthenticate(IrcMessage msg) {
         if (saslInProgress && "+".equals(msg.param(0))) {
-            SaslCredentials sasl = config.sasl();
-            for (String chunk : SaslPlain.responseLines(sasl.account(), sasl.password())) {
+            AccountLogin login = config.login();
+            for (String chunk : SaslPlain.responseLines(login.account(), login.password())) {
                 sendInternal(IrcMessage.of("AUTHENTICATE", chunk));
             }
         }
+    }
+
+    // ---- NickServ ----
+
+    /** Right after registration, unless SASL already logged us in. */
+    private void identifyWithNickServ() {
+        AccountLogin login = config.login();
+        if (login == null || loggedIn || !login.method().triesNickServ()) {
+            return;
+        }
+        emit(new SessionEvent.Info("Identifying to NickServ as " + login.account() + "…"));
+        identifyEchoPending = enabledCaps.contains("echo-message");
+        connection.send(IrcMessage.of("PRIVMSG", "NickServ", "IDENTIFY " + login.account() + " " + login.password()).toLine());
+    }
+
+    private boolean isIdentifyEcho(IrcMessage msg) {
+        if (identifyEchoPending && isupport.caseMapping().equalsIgnoreCase(msg.sourceName(), nick)
+                && msg.param(0).equalsIgnoreCase("NickServ") && msg.param(1).regionMatches(true, 0, "IDENTIFY ", 0, 9)) {
+            identifyEchoPending = false;
+            return true;
+        }
+        return false;
     }
 
     private void capEnd() {

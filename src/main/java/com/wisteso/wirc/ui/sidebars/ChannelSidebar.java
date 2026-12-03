@@ -6,6 +6,7 @@ import com.wisteso.wirc.irc.session.SessionState;
 import com.wisteso.wirc.model.Buffer;
 import com.wisteso.wirc.model.Channel;
 import com.wisteso.wirc.model.Network;
+import com.wisteso.wirc.ui.components.ChannelName;
 import com.wisteso.wirc.ui.components.HeaderBar;
 import com.wisteso.wirc.ui.components.SidebarItem;
 import com.wisteso.wirc.ui.components.Surface;
@@ -41,6 +42,16 @@ public class ChannelSidebar extends Surface {
 
         /** Leave a channel, or close a direct message or a channel we're no longer in. */
         void close(Buffer buffer);
+
+        void join(Channel channel);
+
+        void setPinned(Channel channel, boolean pinned);
+
+        /** The "+" next to Channels. */
+        void joinChannel();
+
+        /** The "+" next to Direct messages. */
+        void newMessage();
     }
 
     static final int WIDTH = 232;
@@ -98,21 +109,15 @@ public class ChannelSidebar extends Surface {
             networkName.setText(network.name());
             items.add(item("", "Status", network.status(), false));
 
-            List<Channel> channels = network.channels();
-            if (!channels.isEmpty()) {
-                items.add(groupHeader("Channels"));
-                for (Channel channel : channels) {
-                    boolean hash = channel.name().startsWith("#");
-                    items.add(item(hash ? "#" : "", hash ? channel.name().substring(1) : channel.name(),
-                            channel, !channel.isJoined()));
-                }
+            // Both headers always show, so their "+" buttons are there even when a group is empty.
+            items.add(groupHeader("Channels", "Join a channel", actions::joinChannel));
+            for (Channel channel : network.channels()) {
+                ChannelName name = ChannelName.split(channel.name());
+                items.add(item(name.prefix(), name.rest(), channel, !channel.isJoined()));
             }
-            List<Buffer> queries = network.queries();
-            if (!queries.isEmpty()) {
-                items.add(groupHeader("Direct messages"));
-                for (Buffer query : queries) {
-                    items.add(item("", query.name(), query, false));
-                }
+            items.add(groupHeader("Direct messages", "New message", actions::newMessage));
+            for (Buffer query : network.queries()) {
+                items.add(item("", query.name(), query, false));
             }
 
             IrcSession session = network.session();
@@ -137,24 +142,57 @@ public class ChannelSidebar extends Surface {
     }
 
     private void showMenu(MouseEvent e, Buffer buffer) {
-        boolean joinedChannel = buffer instanceof Channel channel && channel.isJoined();
-        JMenuItem close = new JMenuItem(joinedChannel ? "Leave channel" : "Close");
-        close.addActionListener(a -> actions.close(buffer));
         JPopupMenu menu = new JPopupMenu();
-        menu.add(close);
+        if (buffer instanceof Channel channel) {
+            if (channel.isJoined()) {
+                menu.add(menuItem("Leave channel", () -> actions.close(channel)));
+            } else {
+                menu.add(menuItem("Join channel", () -> actions.join(channel)));
+            }
+            menu.add(channel.isPinned()
+                    ? menuItem("Unpin", () -> actions.setPinned(channel, false))
+                    : menuItem("Pin (keep listed, join on connect)", () -> actions.setPinned(channel, true)));
+            if (!channel.isJoined() && !channel.isPinned()) {
+                menu.addSeparator();
+                menu.add(menuItem("Close", () -> actions.close(channel)));
+            }
+        } else {
+            menu.add(menuItem("Close", () -> actions.close(buffer)));
+        }
         menu.show(e.getComponent(), e.getX(), e.getY());
     }
 
-    private static Component groupHeader(String text) {
+    private static JMenuItem menuItem(String text, Runnable action) {
+        JMenuItem item = new JMenuItem(text);
+        item.addActionListener(a -> action.run());
+        return item;
+    }
+
+    /** A small uppercase group name with a "+" on the right. */
+    private static Component groupHeader(String text, String addTooltip, Runnable onAdd) {
         JLabel label = new JLabel(text.toUpperCase(Locale.ROOT));
         label.putClientProperty(FlatClientProperties.STYLE, "font: bold -2; foreground: $wirc.text.faint");
         label.setBorder(BorderFactory.createEmptyBorder(16, 18, 4, 8));
-        label.setAlignmentX(Component.LEFT_ALIGNMENT);
+
+        JButton add = new JButton("+");
+        add.setToolTipText(addTooltip);
+        add.setFocusable(false);
+        add.putClientProperty(FlatClientProperties.BUTTON_TYPE, FlatClientProperties.BUTTON_TYPE_BORDERLESS);
+        add.putClientProperty(FlatClientProperties.STYLE,
+                "font: +3; foreground: $wirc.text.faint; hoverForeground: $wirc.text.bright; margin: 0,6,0,6;"
+                        + "hoverBackground: null; pressedBackground: null");
+        add.addActionListener(e -> onAdd.run());
+        JPanel addBox = new JPanel(new BorderLayout());
+        addBox.setOpaque(false);
+        addBox.setBorder(BorderFactory.createEmptyBorder(12, 0, 0, 10));
+        addBox.add(add, BorderLayout.CENTER);
+
         JPanel row = new JPanel(new BorderLayout());
         row.setOpaque(false);
         row.add(label, BorderLayout.WEST);
+        row.add(addBox, BorderLayout.EAST);
         row.setAlignmentX(Component.LEFT_ALIGNMENT);
-        row.setMaximumSize(new Dimension(Integer.MAX_VALUE, label.getPreferredSize().height));
+        row.setMaximumSize(new Dimension(Integer.MAX_VALUE, row.getPreferredSize().height));
         return row;
     }
 

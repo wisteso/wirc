@@ -16,7 +16,7 @@ import java.util.concurrent.Executor;
  */
 public final class Network {
 
-    private final String customName;
+    private String customName;
     private final IrcSession session;
     private final Executor uiExecutor;
     private final Buffer status;
@@ -35,6 +35,17 @@ public final class Network {
         this.session = session;
         this.uiExecutor = uiExecutor;
         this.status = new Buffer(Buffer.Kind.STATUS, "Status", this::changed);
+    }
+
+    /** Changes the user-chosen name; null or blank means "use the name the server announces". */
+    public void setCustomName(String name) {
+        this.customName = name == null || name.isBlank() ? null : name.strip();
+        changed();
+    }
+
+    /** Names of the pinned channels, in list order. */
+    public List<String> pinnedChannels() {
+        return channels().stream().filter(Channel::isPinned).map(Channel::name).toList();
     }
 
     public String name() {

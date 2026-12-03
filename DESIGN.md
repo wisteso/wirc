@@ -64,11 +64,13 @@ It is the only class not compiled for Java 25 and must stay tiny and dependency-
 - `+` node at the bottom adds a network. Nodes are drag-reorderable.
 
 ### Channel sidebar
-- Header: network name (menu: connect/disconnect, edit network, list channels…).
+- Header: network name. (Connect/disconnect, edit and remove are on the server node's right-click menu.)
 - **Status** (the server console) is always the first entry.
 - Group **Channels**: joined channels plus pinned channels. Pinned channels auto-join on connect.
   A pinned channel we're not in (kicked, parted, join failed) is shown dimmed; clicking it re-joins.
-- Group **Direct messages**: open queries for this network.
+  Right-click: leave/join, pin/unpin. The header's `+` asks for a channel to join.
+- Group **Direct messages**: open queries for this network. The header's `+` asks for a nick to message.
+- Channel names show their leading `#`s faint: `# java`, `## chat` (Libera community channels).
 - Groups are separated by spacing and small uppercase headers only — no divider lines.
 - Unread = bold/brighter name; mention = accent badge with count.
 - Footer: own nick, connection state (Connected · TLS), settings button.
@@ -85,6 +87,10 @@ It is the only class not compiled for Java 25 and must stay tiny and dependency-
 - mIRC formatting (colours, bold, italic, underline, reverse, reset) rendered; option to strip.
 - URLs clickable. No previews in v1.
 - Input: rounded field, `/commands`, Tab nick completion, Up/Down history, confirm multi-line pastes.
+- Under the input: "**kestrel** is typing…" with pulsing dots, from IRCv3 typing notifications
+  (`TAGMSG` with `+typing`; "active" lapses after 6 s, "paused"/"done" or a message clears it). A typing
+  notification never opens a direct message by itself. wIRC doesn't send its own typing notifications yet.
+  Both become options in `settings.json` (show others typing; let others see you typing).
 
 **Rendering approach:** a custom `MessageView` component rather than `JTextPane`/HTML, because
 per-message hover highlight, gutter timestamps and grouping are awkward in Swing's text components.
@@ -135,17 +141,19 @@ com.wisteso.wirc
 │   └── session   IrcSession (registration, CAP, SASL PLAIN, nick fallback, PING, reconnect back-off),
 │                 SessionConfig, SessionEvent (sealed: StateChanged, Info, Received, …), SessionState
 ├── core         EventRouter (session events → buffers, members, topics, CTCP replies, rejoin),
-│                StatusFormatter, Highlighter (nick mentions), ClientInfo (name, version)
+│                StatusFormatter, Highlighter (nick mentions), ClientInfo (name, version),
+│                ServicesPasswords (masks passwords in messages to NickServ)
 ├── model        Network, Buffer (lines + unread/mentions), Channel (members, topic), Member, Line, LineKind
 │                — data only, used on the EDT only
 ├── command      CommandLine (/name args), CommandDispatcher (runs what the user typed), MessageSplitter
-├── config       Settings + network list, JSON load/save in ~/.wirc/            (milestone 4)
+├── config       NetworkSettings, NetworkStore (networks.json), WircHome (~/.wirc or -Dwirc.home),
+│                PrivateFiles (owner-only, atomic writes)
 ├── log          ChatLogger (plain text, daily files), BacklogReader (last 100) (milestone 4)
 └── ui           MainWindow: owns the networks and decides what each column shows
     ├── chat        ChatPanel (header, messages, input with Tab completion), MessageView, MessageRow, UrlFinder
     ├── sidebars    ServerRail, ChannelSidebar, UserListPanel
     ├── components  reusable widgets: Surface, HeaderBar, SidebarItem
-    ├── dialogs     AddNetworkDialog
+    ├── dialogs     NetworkDialog (add/edit), PromptDialog (one line: channel to join, nick to message)
     └── theme       WircDarkLaf (+ .properties), Palette, NickColors
 ```
 
@@ -163,6 +171,12 @@ clearly different jobs.
 ### IRC v1 feature set
 - TLS by default (port 6697), plain allowed (6667). Accept-invalid-cert option per network (off).
 - Registration: `CAP LS 302`, `NICK`/`USER`, SASL PLAIN, nick-in-use fallback (`nick_`, `nick__`).
+- Account login, per network (`AccountLogin.Method`):
+  - **Automatic** (default): SASL PLAIN if the server offers it; otherwise, or if SASL fails,
+    `PRIVMSG NickServ :IDENTIFY <account> <password>` right after registration.
+  - **SASL only**, or **NickServ only**.
+  - The automatic IDENTIFY is never shown (its echo-message echo is dropped); passwords the user types
+    to NickServ are masked on screen. Registering a nick stays manual: services differ in how they confirm.
 - IRCv3 caps when offered: `server-time`, `message-tags`, `multi-prefix`, `away-notify`,
   `account-notify`, `extended-join`, `chghost`, `echo-message`, `batch`, `cap-notify`, `sasl`.
 - PING/PONG, auto-reconnect with backoff, re-join channels after reconnect.
@@ -175,14 +189,16 @@ clearly different jobs.
 
 ```
 ~/.wirc/
-├── settings.json      UI and general preferences (theme, timestamps, notifications, window bounds)
-├── networks.json      networks: servers, ports, TLS, nick(s), SASL credentials, pinned channels, rail order
+├── settings.json      UI and general preferences (theme, timestamps, notifications, typing indicators, window bounds)
+├── networks.json      networks in rail order: server, nick, login, pinned channels, connect on startup
 ├── icons/             custom server node images
 └── logs/<network>/<channel-or-nick>/YYYY-MM-DD.log
 ```
 
-- Passwords are stored in plain text in `networks.json` in v1. On creation the file's permissions are
-  restricted to the current user (POSIX perms on macOS/Linux, ACL on Windows). Optional master password later.
+- Passwords are stored in plain text in `networks.json` in v1. Every save restricts the file to the
+  current user (POSIX perms on macOS/Linux, ACL on Windows). Optional master password later.
+- `networks.json` has a `version` field. Saves go to a temporary file that's then moved over the old one;
+  a file that can't be parsed is renamed to `networks.json.broken-<time>` rather than overwritten.
 - Logs are UTF-8 plain text: `[2026-12-02T14:02:11] <kestrel> message`. When a buffer opens, the last
   100 lines are loaded as backlog.
 - Channel/nick names in paths are sanitised (`/ \ : * ? " < > |` and leading dots replaced).
@@ -214,6 +230,7 @@ while the window is unfocused. Optional minimise/close to tray.
 2. **Protocol** — `IrcMessage` parser + tests, `IrcConnection`, registration, CAP/SASL, Status buffer. *(done)*
 3. **Core UI** — server rail, sidebar, `MessageView`, input bar, user list, joining/chatting/DMs. *(done;
    pinned channels need saved settings and arrive with milestone 4)*
-4. **Persistence** — settings/networks JSON, network editor dialog, logs + backlog.
+4. **Persistence** — networks.json, network editor, pinned channels, automatic login, join/DM
+   buttons *(done)*; still to do: settings.json, logs + backlog.
 5. **Comfort** — notifications, tray, quick switcher, keyboard shortcuts, mIRC formatting, unread tracking.
 6. **Polish** — macOS pass, theme variants, server icon generation, release jar on GitHub.

@@ -41,9 +41,13 @@ class IrcSessionTest {
         server.close();
     }
 
-    private IrcSession newSession(SaslCredentials sasl) {
+    private static AccountLogin login(String password, AccountLogin.Method method) {
+        return new AccountLogin("wisteso", password, method);
+    }
+
+    private IrcSession newSession(AccountLogin login) {
         ServerAddress address = new ServerAddress(server.host(), server.port(), false, false);
-        SessionConfig config = new SessionConfig(address, "wirc", null, "Real Name", null, sasl);
+        SessionConfig config = new SessionConfig(address, "wirc", null, "Real Name", null, login);
         session = new IrcSession(config, Runnable::run, event -> {
             events.add(event);
             pending.add(event);
@@ -78,7 +82,7 @@ class IrcSessionTest {
 
     @Test
     void registersWithCapsAndSasl() throws Exception {
-        newSession(new SaslCredentials("wisteso", "hunter2"));
+        newSession(login("hunter2", AccountLogin.Method.AUTO));
         connectAndExpectRegistration();
 
         server.send(":srv CAP * LS * :multi-prefix sasl=PLAIN,EXTERNAL");
@@ -96,7 +100,7 @@ class IrcSessionTest {
         server.send(":srv 005 wirc NETWORK=TestNet CASEMAPPING=ascii :are supported by this server");
 
         awaitState(SessionState.CONNECTED);
-        sync();
+        sync(); // no IDENTIFY to NickServ before the PONG: SASL already logged us in
         assertEquals("wirc", session.nick());
         assertTrue(session.hasCap("server-time"));
         assertTrue(session.hasCap("sasl"));
@@ -114,7 +118,7 @@ class IrcSessionTest {
 
     @Test
     void saslFailureContinuesWithoutLogin() throws Exception {
-        newSession(new SaslCredentials("wisteso", "wrong"));
+        newSession(login("wrong", AccountLogin.Method.SASL));
         connectAndExpectRegistration();
         server.send(":srv CAP * LS :sasl");
         server.expect("CAP REQ sasl");
@@ -125,6 +129,55 @@ class IrcSessionTest {
         server.send(":srv 904 wirc :SASL authentication failed");
         server.expect("CAP END");
         assertTrue(events.stream().anyMatch(e -> e instanceof SessionEvent.Warning w && w.text().contains("SASL")));
+        server.send(":srv 001 wirc :Welcome");
+        awaitState(SessionState.CONNECTED);
+        sync(); // SASL only: no NickServ attempt
+    }
+
+    @Test
+    void identifiesWithNickServWhenTheServerHasNoSasl() throws Exception {
+        newSession(login("hunter2", AccountLogin.Method.AUTO));
+        connectAndExpectRegistration();
+        server.send(":srv CAP * LS :echo-message");
+        server.expect("CAP REQ echo-message");
+        server.send(":srv CAP wirc ACK :echo-message");
+        server.expect("CAP END");
+        server.send(":srv 001 wirc :Welcome");
+        server.expect("PRIVMSG NickServ :IDENTIFY wisteso hunter2");
+
+        // The server echoes it back (echo-message): that echo must not be shown anywhere.
+        server.send(":wirc!u@h PRIVMSG NickServ :IDENTIFY wisteso hunter2");
+        server.send(":NickServ!s@services NOTICE wirc :You are now identified for wisteso.");
+        sync();
+        List<String> received = events.stream()
+                .filter(e -> e instanceof SessionEvent.Received)
+                .map(e -> ((SessionEvent.Received) e).message().command())
+                .toList();
+        assertEquals(List.of("001", "NOTICE"), received);
+    }
+
+    @Test
+    void fallsBackToNickServWhenSaslFails() throws Exception {
+        newSession(login("hunter2", AccountLogin.Method.AUTO));
+        connectAndExpectRegistration();
+        server.send(":srv CAP * LS :sasl");
+        server.expect("CAP REQ sasl");
+        server.send(":srv CAP wirc ACK :sasl");
+        server.expect("AUTHENTICATE PLAIN");
+        server.send(":srv 904 wirc :SASL authentication failed");
+        server.expect("CAP END");
+        server.send(":srv 001 wirc :Welcome");
+        server.expect("PRIVMSG NickServ :IDENTIFY wisteso hunter2");
+    }
+
+    @Test
+    void nickServOnlySkipsSasl() throws Exception {
+        newSession(login("hunter2", AccountLogin.Method.NICKSERV));
+        connectAndExpectRegistration();
+        server.send(":srv CAP * LS :sasl");
+        server.expect("CAP END");
+        server.send(":srv 001 wirc :Welcome");
+        server.expect("PRIVMSG NickServ :IDENTIFY wisteso hunter2");
     }
 
     @Test
@@ -231,7 +284,7 @@ class IrcSessionTest {
     @Test
     void configHidesPasswords() {
         SessionConfig config = new SessionConfig(ServerAddress.tls("irc.example"), "n", null, null, "pw1",
-                new SaslCredentials("acct", "pw2"));
+                new AccountLogin("acct", "pw2", AccountLogin.Method.AUTO));
         assertFalse(config.toString().contains("pw1"));
         assertFalse(config.toString().contains("pw2"));
     }

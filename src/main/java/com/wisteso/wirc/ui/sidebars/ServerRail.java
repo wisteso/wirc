@@ -37,6 +37,8 @@ public class ServerRail extends JComponent {
 
         void disconnect(Network network);
 
+        void edit(Network network);
+
         void remove(Network network);
     }
 
@@ -166,9 +168,12 @@ public class ServerRail extends JComponent {
                 actions.connect(network);
             }
         });
-        JMenuItem remove = new JMenuItem("Remove network");
+        JMenuItem edit = new JMenuItem("Edit network…");
+        edit.addActionListener(a -> actions.edit(network));
+        JMenuItem remove = new JMenuItem("Remove network…");
         remove.addActionListener(a -> actions.remove(network));
         menu.add(connect);
+        menu.add(edit);
         menu.addSeparator();
         menu.add(remove);
         menu.show(this, e.getX(), e.getY());

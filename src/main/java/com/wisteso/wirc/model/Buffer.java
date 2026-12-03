@@ -1,7 +1,11 @@
 package com.wisteso.wirc.model;
 
+import java.time.Instant;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
+import java.util.Map;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.function.Consumer;
 
@@ -23,6 +27,11 @@ public class Buffer {
     private boolean active;
     private boolean unread;
     private int mentions;
+    /** Who's typing, by lowercased nick, in the order they started; each entry lapses at its time. */
+    private final Map<String, Typing> typing = new LinkedHashMap<>();
+
+    private record Typing(String nick, Instant until) {
+    }
 
     /**
      * @param onChange called when the name, unread state or (for channels) members or topic change
@@ -99,6 +108,30 @@ public class Buffer {
     /** Mentions of the user's nick (or, in direct messages, any message) since the user last looked. */
     public int mentions() {
         return mentions;
+    }
+
+    // ---- typing ----
+
+    /**
+     * Records that {@code nick} is typing here until {@code until}, or has stopped (null). Doesn't
+     * notify change listeners: the chat panel polls {@link #typingNicks}, so typing never rebuilds
+     * the sidebar.
+     */
+    public void setTyping(String nick, Instant until) {
+        String key = nick.toLowerCase(Locale.ROOT);
+        if (until == null) {
+            typing.remove(key);
+        } else if (!typing.containsKey(key)) {
+            typing.put(key, new Typing(nick, until));
+        } else {
+            typing.replace(key, new Typing(nick, until)); // keeps their place in the order
+        }
+    }
+
+    /** Nicks typing at {@code now}, in the order they started. Forgets the ones that lapsed. */
+    public List<String> typingNicks(Instant now) {
+        typing.values().removeIf(t -> !t.until().isAfter(now));
+        return typing.values().stream().map(Typing::nick).toList();
     }
 
     protected void changed() {

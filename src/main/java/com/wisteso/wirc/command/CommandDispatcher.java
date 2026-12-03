@@ -214,7 +214,11 @@ public final class CommandDispatcher {
         }
         Channel channel = ctx.network().channel(name);
         if (channel != null && !channel.isJoined()) {
-            ctx.network().remove(channel); // not in it anyway: just close it
+            if (channel.isPinned()) {
+                warn(ctx.buffer(), "You're not in " + channel.name() + ". Unpin it to remove it from the list.");
+            } else {
+                ctx.network().remove(channel); // not in it anyway: just close it
+            }
             return;
         }
         ctx.session().send(reason.isBlank() ? IrcMessage.of("PART", name) : IrcMessage.of("PART", name, reason));

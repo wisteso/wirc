@@ -32,6 +32,8 @@ import java.util.concurrent.Executor;
 public final class EventRouter {
 
     private static final Duration CTCP_REPLY_INTERVAL = Duration.ofSeconds(2);
+    /** The typing spec: "active" is stale if not repeated within 6 seconds. */
+    static final Duration TYPING_LAPSE = Duration.ofSeconds(6);
     private static final int MAX_JOIN_LINE = 400;
 
     private Network network;
@@ -92,7 +94,7 @@ public final class EventRouter {
     private void rejoinChannels() {
         List<String> names = new ArrayList<>();
         for (Channel channel : network.channels()) {
-            if (channel.wantsRejoin()) {
+            if (channel.wantsRejoin() || (channel.isPinned() && !channel.isJoined())) {
                 channel.setWantsRejoin(false);
                 names.add(channel.name());
             }
@@ -125,7 +127,8 @@ public final class EventRouter {
         }
         LineKind kind = ctcp != null ? LineKind.ACTION : notice ? LineKind.NOTICE : LineKind.MESSAGE;
         Buffer buffer = outgoingBuffer(target, notice);
-        buffer.add(Line.chat(Instant.now(), kind, session().nick(), ctcp != null ? ctcp.args() : text, false, true));
+        String body = ctcp != null ? ctcp.args() : ServicesPasswords.mask(target, text);
+        buffer.add(Line.chat(Instant.now(), kind, session().nick(), body, false, true));
     }
 
     private Buffer outgoingBuffer(String target, boolean notice) {
@@ -153,8 +156,12 @@ public final class EventRouter {
             case "TOPIC" -> onTopic(m);
             case "MODE" -> onMode(m);
             case "AWAY" -> onAway(m);
-            case "CHGHOST", "ACCOUNT" -> {
+            case "CHGHOST", "ACCOUNT", "SETNAME" -> {
                 // nothing shown yet
+            }
+            case "TAGMSG" -> onTagMsg(m);
+            case "BATCH" -> {
+                // the +id/-id brackets around netsplits and the like; the messages inside are handled normally
             }
             case "331" -> topicReply(m, ""); // RPL_NOTOPIC
             case "332" -> topicReply(m, m.param(2)); // RPL_TOPIC
@@ -170,6 +177,37 @@ public final class EventRouter {
                 (buffer != null ? buffer : status()).add(StatusFormatter.format(m));
             }
         }
+    }
+
+    // ---- typing (https://ircv3.net/specs/client-tags/typing) ----
+
+    /**
+     * Tags without text: typing notifications drive the "… is typing" line. Anything else (reactions,
+     * for now) is ignored. Never shown in Status.
+     */
+    private void onTagMsg(IrcMessage m) {
+        String state = m.tag("+typing");
+        if (state == null) {
+            state = m.tag("+draft/typing"); // the tag's name before the spec was finished
+        }
+        String from = m.sourceName();
+        if (state == null || from.isEmpty() || isMe(from)) {
+            return;
+        }
+        String target = stripStatusPrefix(m.param(0));
+        // A typing notification never opens a direct message by itself.
+        Buffer buffer = network.isChannelName(target) ? network.channel(target) : network.query(from);
+        if (buffer != null) {
+            // "paused" means they stopped typing for now, so it isn't shown either.
+            buffer.setTyping(from, state.equals("active") ? Instant.now().plus(TYPING_LAPSE) : null);
+        }
+    }
+
+    /** They left, quit or changed nick: whatever they were typing won't arrive under this name here. */
+    private void stoppedTyping(String nick) {
+        network.status().setTyping(nick, null);
+        network.channels().forEach(channel -> channel.setTyping(nick, null));
+        network.queries().forEach(query -> query.setTyping(nick, null));
     }
 
     private void onMessage(IrcMessage m) {
@@ -204,7 +242,8 @@ public final class EventRouter {
         }
 
         LineKind kind = ctcp != null ? LineKind.ACTION : notice ? LineKind.NOTICE : LineKind.MESSAGE;
-        String body = ctcp != null ? ctcp.args() : text;
+        String body = ctcp != null ? ctcp.args() : fromMe ? ServicesPasswords.mask(target, text) : text;
+        buffer.setTyping(from, null); // the message they were typing has arrived
         boolean highlight = !fromMe && buffer.kind() == Buffer.Kind.CHANNEL
                 && Highlighter.mentions(Formatting.strip(body), session().nick(), caseMapping());
         buffer.add(Line.chat(time, kind, fromServer && from.isEmpty() ? "server" : from, body, highlight, fromMe));
@@ -257,8 +296,15 @@ public final class EventRouter {
             return;
         }
         String nick = m.sourceName();
+        channel.setTyping(nick, null);
         if (isMe(nick)) {
-            network.remove(channel); // leaving a channel closes it
+            if (channel.isPinned()) {
+                channel.setJoined(false); // pinned: it stays in the list, dimmed
+                channel.clearMembers();
+                channel.add(Line.system(time(m), LineKind.INFO, "You left " + channel.name() + "."));
+            } else {
+                network.remove(channel); // leaving a channel closes it
+            }
             return;
         }
         channel.removeMember(nick);
@@ -272,6 +318,7 @@ public final class EventRouter {
         }
         String victim = m.param(1);
         String by = m.sourceName();
+        channel.setTyping(victim, null);
         if (isMe(victim)) {
             channel.setJoined(false);
             channel.clearMembers();
@@ -285,6 +332,7 @@ public final class EventRouter {
 
     private void onQuit(IrcMessage m) {
         String nick = m.sourceName();
+        stoppedTyping(nick);
         String text = nick + " quit" + reason(m.param(0)) + ".";
         for (Channel channel : network.channels()) {
             if (channel.removeMember(nick) != null) {
@@ -300,6 +348,7 @@ public final class EventRouter {
     private void onNick(IrcMessage m) {
         String oldNick = m.sourceName();
         String newNick = m.param(0);
+        stoppedTyping(oldNick);
         // The session has already updated our nick, so "was it me?" compares against the new one.
         boolean me = isMe(newNick);
         String text = me ? "You are now known as " + newNick + "." : oldNick + " is now known as " + newNick + ".";

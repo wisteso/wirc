@@ -25,6 +25,7 @@ public final class Network {
     private final Set<String> expectedJoins = new HashSet<>();
     private Buffer selectRequest;
     private boolean changePending;
+    private BufferWatcher watcher;
 
     /**
      * @param customName the name the user gave this network, or null to use the name the server
@@ -116,10 +117,37 @@ public final class Network {
         Channel channel = channel(name);
         if (channel == null) {
             channel = new Channel(name, this::changed, this::fold);
-            buffers.add(channel);
-            changed();
+            opened(channel);
         }
         return channel;
+    }
+
+    /**
+     * Something told about channels and direct messages as they open and as lines arrive in them
+     * (chat logging). Not told about Status.
+     */
+    public interface BufferWatcher {
+        /** Before anything is added to it: the moment to load backlog. */
+        void opened(Network network, Buffer buffer);
+
+        void lineAdded(Network network, Buffer buffer, Line line);
+    }
+
+    public void setBufferWatcher(BufferWatcher watcher) {
+        this.watcher = watcher;
+    }
+
+    private void opened(Buffer buffer) {
+        if (watcher != null) {
+            watcher.opened(this, buffer);
+        }
+        buffer.addListener(line -> {
+            if (watcher != null) {
+                watcher.lineAdded(this, buffer, line);
+            }
+        });
+        buffers.add(buffer);
+        changed();
     }
 
     public Buffer query(String nick) {
@@ -136,8 +164,7 @@ public final class Network {
         Buffer query = query(nick);
         if (query == null) {
             query = new Buffer(Buffer.Kind.QUERY, nick, this::changed);
-            buffers.add(query);
-            changed();
+            opened(query);
         }
         return query;
     }

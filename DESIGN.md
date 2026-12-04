@@ -76,7 +76,8 @@ It is the only class not compiled for Java 25 and must stay tiny and dependency-
 - Channel names show their leading `#`s faint: `# java`, `## chat` (Libera community channels).
 - Groups are separated by spacing and small uppercase headers only — no divider lines.
 - Unread = bold/brighter name; mention = accent badge with count.
-- Footer: own nick, connection state (Connected · TLS), settings button.
+- Footer: own nick, connection state (Connected · TLS), and a gear (a 32 px rounded square, centred)
+  that opens Settings.
 
 ### Chat area
 - Header bar: `#` + channel name, topic (single line, full text on hover / click).
@@ -92,8 +93,11 @@ It is the only class not compiled for Java 25 and must stay tiny and dependency-
 - Input: rounded field, `/commands`, Tab nick completion, Up/Down history, confirm multi-line pastes.
 - Under the input: "**kestrel** is typing…" with pulsing dots, from IRCv3 typing notifications
   (`TAGMSG` with `+typing`; "active" lapses after 6 s, "paused"/"done" or a message clears it). A typing
-  notification never opens a direct message by itself. wIRC doesn't send its own typing notifications yet.
-  Both become options in `settings.json` (show others typing; let others see you typing).
+  notification never opens a direct message by itself.
+  wIRC sends its own (`TAGMSG` with `+typing`) when the server has `message-tags`: "active" when typing starts
+  and at most every 3 s after, "paused" after 5 s without keys, "done" when the text is cleared or you
+  switch away; sending the message needs nothing. `/commands` and Status don't count.
+  Both are settings: show others typing; let others see you typing.
 
 **Rendering approach:** a custom `MessageView` component rather than `JTextPane`/HTML, because
 per-message hover highlight, gutter timestamps and grouping are awkward in Swing's text components.
@@ -149,14 +153,15 @@ com.wisteso.wirc
 ├── model        Network, Buffer (lines + unread/mentions), Channel (members, topic), Member, Line, LineKind
 │                — data only, used on the EDT only
 ├── command      CommandLine (/name args), CommandDispatcher (runs what the user typed), MessageSplitter
-├── config       NetworkSettings, NetworkStore (networks.json), WircHome (~/.wirc or -Dwirc.home),
-│                PrivateFiles (owner-only, atomic writes)
-├── log          ChatLogger (plain text, daily files), BacklogReader (last 100) (milestone 4)
+├── config       NetworkSettings, NetworkStore (networks.json), Settings, SettingsStore (settings.json),
+│                WircHome (~/.wirc or -Dwirc.home), PrivateFiles (owner-only, atomic writes)
+├── log          ChatLogger (writes on a background thread, loads backlog), LogFormat, BacklogReader
 └── ui           MainWindow: owns the networks and decides what each column shows
     ├── chat        ChatPanel (header, messages, input with Tab completion), MessageView, MessageRow, UrlFinder
     ├── sidebars    ServerRail, ChannelSidebar, UserListPanel
-    ├── components  reusable widgets: Surface, HeaderBar, SidebarItem
-    ├── dialogs     NetworkDialog (add/edit), PromptDialog (one line: channel to join, nick to message)
+    ├── components  reusable widgets: Surface, HeaderBar, SidebarItem, GearIcon
+    ├── dialogs     NetworkDialog (add/edit), SettingsDialog, PromptDialog (one line: channel to join,
+    │               nick to message), Forms (shared form layout)
     └── theme       WircDarkLaf (+ .properties), Palette, NickColors
 ```
 
@@ -192,7 +197,8 @@ clearly different jobs.
 
 ```
 ~/.wirc/
-├── settings.json      UI and general preferences (theme, timestamps, notifications, typing indicators, window bounds)
+├── settings.json      general preferences: chat (24-hour clock, time on every message), typing (show
+│                      others, send mine), logging (on, backlog size), window bounds
 ├── networks.json      networks in rail order: server, nick, login, pinned channels, connect on startup
 ├── icons/             custom server node images
 └── logs/<network>/<channel-or-nick>/YYYY-MM-DD.log
@@ -202,8 +208,20 @@ clearly different jobs.
   current user (POSIX perms on macOS/Linux, ACL on Windows). Optional master password later.
 - `networks.json` has a `version` field. Saves go to a temporary file that's then moved over the old one;
   a file that can't be parsed is renamed to `networks.json.broken-<time>` rather than overwritten.
-- Logs are UTF-8 plain text: `[2026-12-02T14:02:11] <kestrel> message`. When a buffer opens, the last
-  100 lines are loaded as backlog.
+- `settings.json` is read field by field: anything missing or of the wrong type takes its default, so
+  older and newer files both load. Defaults: 24-hour clock, typing shown and sent, logging on with 100
+  lines of backlog. The window's position is saved on exit and only restored if it's still on a screen.
+- Chat logging is a setting, on by default. Channels and direct messages are logged; Status isn't.
+  Logs are UTF-8 plain text, local time:
+  `[2026-12-02T14:02:11] <kestrel> message`, `* kestrel waves`, `-ChanServ- notice`, `*** fen joined.`
+  Writing happens on one background thread, so the UI never waits for the disk.
+- `<network>` is the display name the user gave the network, else the server host: the name the server
+  announces arrives only after connecting, and the folder must be the same before and after.
+  Channel and nick folders are lowercased (IRC ignores case).
+- When a channel or direct message opens (pinned channels open at startup), the last 100 messages
+  (setting, 0–1000) are loaded from the log as backlog: messages only, no joins/parts, reading just
+  the end of each day's file. Backlog isn't unread and isn't written again. Logging off also means
+  no backlog.
 - Channel/nick names in paths are sanitised (`/ \ : * ? " < > |` and leading dots replaced).
 
 ---
@@ -234,6 +252,7 @@ while the window is unfocused. Optional minimise/close to tray.
 3. **Core UI** — server rail, sidebar, `MessageView`, input bar, user list, joining/chatting/DMs. *(done;
    pinned channels need saved settings and arrive with milestone 4)*
 4. **Persistence** — networks.json, network editor, pinned channels, automatic login, join/DM
-   buttons *(done)*; still to do: settings.json, logs + backlog.
+   buttons, settings.json and the Settings dialog, sending typing notifications, chat logs + backlog.
+   *(done)*
 5. **Comfort** — notifications, tray, quick switcher, keyboard shortcuts, mIRC formatting, unread tracking.
 6. **Polish** — macOS pass, theme variants, server icon generation, release jar on GitHub.

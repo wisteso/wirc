@@ -8,9 +8,6 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
-import java.nio.file.StandardCopyOption;
-import java.time.LocalDateTime;
-import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
@@ -63,11 +60,7 @@ public final class NetworkStore {
             }
             return new ArrayList<>(parsed.networks().stream().filter(Objects::nonNull).toList());
         } catch (JsonParseException e) {
-            Path backup = file.resolveSibling(file.getFileName() + ".broken-"
-                    + LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyyMMdd-HHmmss")));
-            Files.move(file, backup, StandardCopyOption.REPLACE_EXISTING);
-            throw new IOException(file.getFileName() + " couldn't be read (" + e.getMessage()
-                    + "). It was renamed to " + backup.getFileName() + ".", e);
+            throw BrokenFiles.setAside(file, e);
         }
     }
 

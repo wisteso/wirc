@@ -12,9 +12,11 @@ import java.awt.Component;
 import java.awt.GridBagLayout;
 import java.awt.event.KeyAdapter;
 import java.awt.event.KeyEvent;
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
+import java.util.function.BiConsumer;
 import java.util.function.Consumer;
 import java.util.function.Supplier;
 import javax.swing.BorderFactory;
@@ -27,6 +29,9 @@ import javax.swing.JLabel;
 import javax.swing.JPanel;
 import javax.swing.JScrollPane;
 import javax.swing.JTextField;
+import javax.swing.Timer;
+import javax.swing.event.DocumentEvent;
+import javax.swing.event.DocumentListener;
 import javax.swing.ScrollPaneConstants;
 
 /** The middle column: header with the buffer's name and topic, the messages, and the input field. */
@@ -49,6 +54,8 @@ public class ChatPanel extends Surface {
     private final NickCompletion completion = new NickCompletion();
     private Runnable onAddNetwork = () -> { };
     private Consumer<String> onInput = text -> { };
+    private BiConsumer<Buffer, String> onTyping = (buffer, state) -> { };
+    private final TypingNotifier notifier = new TypingNotifier((buffer, state) -> onTyping.accept(buffer, state.value()));
 
     public ChatPanel() {
         super(new BorderLayout(), Palette::chat);
@@ -85,6 +92,26 @@ public class ChatPanel extends Surface {
         add(center, BorderLayout.CENTER);
         add(createInputBar(), BorderLayout.SOUTH);
         showEmpty();
+
+        Timer pauses = new Timer(1000, e -> notifier.tick(Instant.now()));
+        pauses.start();
+    }
+
+    /**
+     * Called when others should be told we're typing in a buffer: "active", "paused" or "done".
+     * It's up to the receiver whether (and how) to send it.
+     */
+    public void setOnTyping(BiConsumer<Buffer, String> onTyping) {
+        this.onTyping = onTyping;
+    }
+
+    /** Whether "kestrel is typing…" shows under the input box. */
+    public void setShowTyping(boolean show) {
+        typing.setShown(show);
+    }
+
+    public void setTimeFormat(boolean clock24h, boolean timeOnEveryMessage) {
+        messages.setTimeFormat(clock24h, timeOnEveryMessage);
     }
 
     public void setOnAddNetwork(Runnable action) {
@@ -104,6 +131,7 @@ public class ChatPanel extends Surface {
     public void showEmpty() {
         messages.setBuffer(null);
         typing.setBuffer(null);
+        notifier.setBuffer(null);
         glyph.setText("");
         title.setText("");
         topic.setText("");
@@ -118,6 +146,7 @@ public class ChatPanel extends Surface {
     public void showBuffer(Buffer buffer, String topicText) {
         messages.setBuffer(buffer);
         typing.setBuffer(buffer);
+        notifier.setBuffer(buffer);
         updateHeader(buffer, topicText);
         input.setEnabled(true);
         cards.show(center, BUFFER);
@@ -197,6 +226,22 @@ public class ChatPanel extends Surface {
                         + "margin: 10,14,10,14; placeholderForeground: $wirc.text.faint");
         input.setFocusTraversalKeysEnabled(false); // Tab completes nicks
         input.addActionListener(e -> submit());
+        input.getDocument().addDocumentListener(new DocumentListener() {
+            @Override
+            public void insertUpdate(DocumentEvent e) {
+                notifier.textChanged(input.getText(), Instant.now());
+            }
+
+            @Override
+            public void removeUpdate(DocumentEvent e) {
+                notifier.textChanged(input.getText(), Instant.now());
+            }
+
+            @Override
+            public void changedUpdate(DocumentEvent e) {
+                // attribute changes only
+            }
+        });
         input.addKeyListener(new KeyAdapter() {
             @Override
             public void keyPressed(KeyEvent e) {
@@ -237,6 +282,7 @@ public class ChatPanel extends Surface {
             history.removeFirst();
         }
         historyIndex = history.size();
+        notifier.submitted(); // the message itself tells others we stopped typing
         input.setText("");
         onInput.accept(text);
     }

@@ -7,6 +7,7 @@ import com.wisteso.wirc.model.Buffer;
 import com.wisteso.wirc.model.Channel;
 import com.wisteso.wirc.model.Network;
 import com.wisteso.wirc.ui.components.ChannelName;
+import com.wisteso.wirc.ui.components.GearIcon;
 import com.wisteso.wirc.ui.components.HeaderBar;
 import com.wisteso.wirc.ui.components.SidebarItem;
 import com.wisteso.wirc.ui.components.Surface;
@@ -52,9 +53,13 @@ public class ChannelSidebar extends Surface {
 
         /** The "+" next to Direct messages. */
         void newMessage();
+
+        /** The gear at the bottom. */
+        void openSettings();
     }
 
     static final int WIDTH = 232;
+    static final int SETTINGS_BUTTON = 32;
 
     private final Actions actions;
     private final JLabel networkName = new JLabel();
@@ -216,12 +221,21 @@ public class ChannelSidebar extends Surface {
         centered.add(text);
         footer.add(centered, BorderLayout.WEST);
 
-        JButton settings = new JButton("⚙"); // gear; replaced by an SVG icon later
+        // A small rounded square, centred: in the EAST slot directly it would stretch to the footer's height.
+        JButton settings = new JButton(new GearIcon(18));
         settings.setToolTipText("Settings");
         settings.setFocusable(false);
         settings.putClientProperty(FlatClientProperties.BUTTON_TYPE, FlatClientProperties.BUTTON_TYPE_BORDERLESS);
-        settings.putClientProperty(FlatClientProperties.STYLE, "foreground: $wirc.text.muted; font: +3");
-        footer.add(settings, BorderLayout.EAST);
+        settings.putClientProperty(FlatClientProperties.STYLE, "arc: 8; margin: 0,0,0,0");
+        Dimension square = new Dimension(SETTINGS_BUTTON, SETTINGS_BUTTON);
+        settings.setPreferredSize(square);
+        settings.setMinimumSize(square);
+        settings.setMaximumSize(square);
+        settings.addActionListener(e -> actions.openSettings());
+        JPanel settingsBox = new JPanel(new GridBagLayout());
+        settingsBox.setOpaque(false);
+        settingsBox.add(settings);
+        footer.add(settingsBox, BorderLayout.EAST);
         return footer;
     }
 

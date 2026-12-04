@@ -7,16 +7,12 @@ import com.wisteso.wirc.irc.net.ServerAddress;
 import com.wisteso.wirc.irc.session.AccountLogin;
 import java.awt.BorderLayout;
 import java.awt.FlowLayout;
-import java.awt.GridBagConstraints;
 import java.awt.GridBagLayout;
-import java.awt.Insets;
 import java.awt.Window;
 import java.awt.event.KeyEvent;
-import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.LinkedHashSet;
 import java.util.List;
-import java.util.Locale;
 import java.util.Optional;
 import java.util.Set;
 import java.util.regex.Pattern;
@@ -123,28 +119,29 @@ public final class NetworkDialog extends JDialog {
         JPanel form = new JPanel(new GridBagLayout());
         form.setBorder(BorderFactory.createEmptyBorder(16, 20, 8, 20));
         int row = 0;
-        row = heading(form, row, "Server");
-        row = field(form, row, "Host", host);
-        row = field(form, row, "Port", port);
-        row = field(form, row, "", tls);
-        row = field(form, row, "", acceptInvalid);
-        row = field(form, row, "Display name", name);
-        row = heading(form, row, "Identity");
-        row = field(form, row, "Nickname", nick);
-        row = field(form, row, "Username", username);
-        row = field(form, row, "Real name", realName);
-        row = heading(form, row, "Login (optional)");
-        row = field(form, row, "Method", loginMethod);
-        row = field(form, row, "Account", account);
-        row = field(form, row, "Password", password);
-        row = field(form, row, "", hint("Registering a nick is a one-time step you do by hand."));
-        row = field(form, row, "Server password", serverPassword);
-        row = heading(form, row, "Startup");
-        row = field(form, row, "Pinned channels", channels);
-        row = field(form, row, "", hint("Always listed, and joined whenever you connect."));
-        row = field(form, row, "", connectOnStartup);
-        row = field(form, row, "", hint("Saved in " + savedWhere() + ", passwords included."));
-        field(form, row, "", error);
+        row = Forms.heading(form, row, "Server");
+        row = Forms.field(form, row, "Host", host);
+        row = Forms.field(form, row, "Port", port);
+        row = Forms.field(form, row, "", tls);
+        row = Forms.field(form, row, "", acceptInvalid);
+        row = Forms.field(form, row, "Display name", name);
+        row = Forms.heading(form, row, "Identity");
+        row = Forms.field(form, row, "Nickname", nick);
+        row = Forms.field(form, row, "Username", username);
+        row = Forms.field(form, row, "Real name", realName);
+        row = Forms.heading(form, row, "Login (optional)");
+        row = Forms.field(form, row, "Method", loginMethod);
+        row = Forms.field(form, row, "Account", account);
+        row = Forms.field(form, row, "Password", password);
+        row = Forms.field(form, row, "", Forms.hint("Registering a nick is a one-time step you do by hand."));
+        row = Forms.field(form, row, "Server password", serverPassword);
+        row = Forms.heading(form, row, "Startup");
+        row = Forms.field(form, row, "Pinned channels", channels);
+        row = Forms.field(form, row, "", Forms.hint("Always listed, and joined whenever you connect."));
+        row = Forms.field(form, row, "", connectOnStartup);
+        row = Forms.field(form, row, "", Forms.hint("Saved in "
+                + Forms.homePath(WircHome.directory().resolve("networks.json")) + ", passwords included."));
+        Forms.field(form, row, "", error);
 
         JButton cancel = new JButton("Cancel");
         cancel.addActionListener(e -> dispose());
@@ -278,12 +275,6 @@ public final class NetworkDialog extends JDialog {
         acceptInvalid.setEnabled(tls.isSelected());
     }
 
-    private static String savedWhere() {
-        Path file = WircHome.directory().resolve("networks.json");
-        Path home = Path.of(System.getProperty("user.home"));
-        return file.startsWith(home) ? "~/" + home.relativize(file).toString().replace('\\', '/') : file.toString();
-    }
-
     private static String defaultNick() {
         String user = System.getProperty("user.name", "").replaceAll("[^A-Za-z0-9_\\-\\[\\]\\\\`^{|}]", "");
         return NICK.matcher(user).matches() ? user : "";
@@ -295,42 +286,5 @@ public final class NetworkDialog extends JDialog {
 
     private static String blankToNull(String s) {
         return s == null || s.isBlank() ? null : s;
-    }
-
-    private static JLabel hint(String text) {
-        JLabel label = new JLabel(text);
-        label.putClientProperty(FlatClientProperties.STYLE, "font: -2; foreground: $wirc.text.faint");
-        return label;
-    }
-
-    private static int heading(JPanel form, int row, String text) {
-        JLabel label = new JLabel(text.toUpperCase(Locale.ROOT));
-        label.putClientProperty(FlatClientProperties.STYLE, "font: bold -2; foreground: $wirc.text.faint");
-        GridBagConstraints c = new GridBagConstraints();
-        c.gridx = 0;
-        c.gridy = row;
-        c.gridwidth = 2;
-        c.anchor = GridBagConstraints.WEST;
-        c.insets = new Insets(row == 0 ? 0 : 14, 0, 6, 0);
-        form.add(label, c);
-        return row + 1;
-    }
-
-    private static int field(JPanel form, int row, String labelText, JComponent field) {
-        GridBagConstraints c = new GridBagConstraints();
-        c.gridy = row;
-        c.insets = new Insets(3, 0, 3, 12);
-        c.anchor = GridBagConstraints.WEST;
-        if (!labelText.isEmpty()) {
-            c.gridx = 0;
-            form.add(new JLabel(labelText), c);
-        }
-        c.gridx = 1;
-        c.insets = new Insets(3, 0, 3, 0);
-        c.fill = field instanceof JTextField || field instanceof JComboBox ? GridBagConstraints.HORIZONTAL
-                : GridBagConstraints.NONE;
-        c.weightx = 1;
-        form.add(field, c);
-        return row + 1;
     }
 }

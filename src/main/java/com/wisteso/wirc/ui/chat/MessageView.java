@@ -40,6 +40,7 @@ import java.time.format.DateTimeFormatter;
 import java.time.format.FormatStyle;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.function.Consumer;
 import javax.swing.AbstractAction;
@@ -78,7 +79,8 @@ public class MessageView extends JComponent implements Scrollable {
     private static final int MAX_ROWS = 6_000;
 
     private static final ZoneId ZONE = ZoneId.systemDefault();
-    private static final DateTimeFormatter TIME = DateTimeFormatter.ofPattern("HH:mm").withZone(ZONE);
+    private static final DateTimeFormatter CLOCK_24H = DateTimeFormatter.ofPattern("HH:mm").withZone(ZONE);
+    private static final DateTimeFormatter CLOCK_12H = DateTimeFormatter.ofPattern("h:mm a", Locale.ENGLISH).withZone(ZONE);
     private static final DateTimeFormatter SHORT_DATE = DateTimeFormatter.ofLocalizedDate(FormatStyle.SHORT);
     private static final DateTimeFormatter LONG_DATE = DateTimeFormatter.ofLocalizedDate(FormatStyle.LONG);
 
@@ -121,6 +123,8 @@ public class MessageView extends JComponent implements Scrollable {
     private final ChangeListener viewportListener = e -> viewportChanged();
     /** Whether the view follows the newest message. Only scrolling changes this; resizing never does. */
     private boolean pinnedToBottom = true;
+    private DateTimeFormatter clock = CLOCK_24H;
+    private boolean timeOnEveryMessage;
     private Dimension seenExtent;
     private Dimension seenSize;
 
@@ -146,6 +150,16 @@ public class MessageView extends JComponent implements Scrollable {
         getInputMap().put(KeyStroke.getKeyStroke(KeyEvent.VK_A, menuKey), "selectAll");
         getActionMap().put("copy", action(this::copySelection));
         getActionMap().put("selectAll", action(this::selectAll));
+    }
+
+    /**
+     * @param clock24h           "14:05" rather than "2:05 PM"
+     * @param timeOnEveryMessage show the time in the gutter of every line, not only the one under the mouse
+     */
+    public void setTimeFormat(boolean clock24h, boolean timeOnEveryMessage) {
+        this.clock = clock24h ? CLOCK_24H : CLOCK_12H;
+        this.timeOnEveryMessage = timeOnEveryMessage;
+        repaint();
     }
 
     /** Called with characters typed while the view has focus, so they can go to the input field. */
@@ -439,10 +453,10 @@ public class MessageView extends JComponent implements Scrollable {
             g2.setColor(Palette.textFaint());
             g2.drawString(headerTime(line.time()), x, y + fonts.ascent());
             y += row.headerHeight;
-        } else if (index == hoverRow) {
+        } else if (index == hoverRow || timeOnEveryMessage) {
             g2.setFont(fonts.small());
             g2.setColor(Palette.textFaint());
-            String time = TIME.format(line.time());
+            String time = clock.format(line.time());
             g2.drawString(time, TEXT_X - GUTTER_GAP - g2.getFontMetrics().stringWidth(time), y + fonts.ascent());
         }
 
@@ -492,17 +506,17 @@ public class MessageView extends JComponent implements Scrollable {
         };
     }
 
-    private static String headerTime(Instant time) {
+    private String headerTime(Instant time) {
         LocalDate day = LocalDate.ofInstant(time, ZONE);
         LocalDate today = LocalDate.now(ZONE);
-        String clock = TIME.format(time);
+        String at = clock.format(time);
         if (day.equals(today)) {
-            return "Today at " + clock;
+            return "Today at " + at;
         }
         if (day.equals(today.minusDays(1))) {
-            return "Yesterday at " + clock;
+            return "Yesterday at " + at;
         }
-        return SHORT_DATE.format(day) + " " + clock;
+        return SHORT_DATE.format(day) + " " + at;
     }
 
     private static String dayLabel(LocalDate day) {
@@ -623,7 +637,7 @@ public class MessageView extends JComponent implements Scrollable {
             if (!sb.isEmpty()) {
                 sb.append(System.lineSeparator());
             }
-            sb.append('[').append(TIME.format(row.line.time())).append("] ");
+            sb.append('[').append(clock.format(row.line.time())).append("] ");
             if (row.type == MessageRow.Type.CHAT && row.line.kind() != LineKind.ACTION) {
                 sb.append('<').append(row.line.nick()).append("> ");
             }

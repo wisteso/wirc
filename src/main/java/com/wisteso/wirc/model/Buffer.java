@@ -76,6 +76,17 @@ public class Buffer {
         }
     }
 
+    /**
+     * Puts earlier lines (from the chat log) before the ones already here. They don't count as unread
+     * and listeners aren't told, so they're not logged again.
+     */
+    public void addBacklog(List<Line> earlier) {
+        lines.addAll(0, earlier);
+        if (lines.size() > MAX_LINES) {
+            lines.subList(0, lines.size() - MAX_LINES).clear();
+        }
+    }
+
     /** A snapshot of the lines, oldest first. */
     public List<Line> lines() {
         return List.copyOf(lines);

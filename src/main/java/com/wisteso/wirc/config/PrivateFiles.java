@@ -20,13 +20,13 @@ import java.util.List;
  * Writes files only the current user can read, for settings that hold passwords: owner-only POSIX
  * permissions on macOS and Linux, an owner-only access list on Windows.
  */
-final class PrivateFiles {
+public final class PrivateFiles {
 
     private PrivateFiles() {
     }
 
     /** Creates the folder if needed, readable by the current user only. */
-    static void createDirectory(Path dir) throws IOException {
+    public static void createDirectory(Path dir) throws IOException {
         if (!Files.isDirectory(dir)) {
             Files.createDirectories(dir);
             restrict(dir, true);

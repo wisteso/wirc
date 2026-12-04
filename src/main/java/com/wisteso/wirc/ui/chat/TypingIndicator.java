@@ -31,6 +31,7 @@ final class TypingIndicator extends JComponent {
 
     private final Timer timer = new Timer(150, e -> tick());
     private Buffer buffer;
+    private boolean shown = true;
     private List<Segment> segments = List.of();
     private int phase;
 
@@ -49,8 +50,14 @@ final class TypingIndicator extends JComponent {
         tick();
     }
 
+    /** Off: the line stays empty (the space it takes is kept, so nothing moves). */
+    void setShown(boolean shown) {
+        this.shown = shown;
+        tick();
+    }
+
     private void tick() {
-        List<Segment> now = buffer == null ? List.of() : describe(buffer.typingNicks(Instant.now()));
+        List<Segment> now = buffer == null || !shown ? List.of() : describe(buffer.typingNicks(Instant.now()));
         boolean changed = !now.equals(segments);
         segments = now;
         if (!segments.isEmpty()) {

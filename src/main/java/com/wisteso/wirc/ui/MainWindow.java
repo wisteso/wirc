@@ -3,11 +3,14 @@ package com.wisteso.wirc.ui;
 import com.wisteso.wirc.command.CommandDispatcher;
 import com.wisteso.wirc.config.NetworkSettings;
 import com.wisteso.wirc.config.NetworkStore;
+import com.wisteso.wirc.config.Settings;
+import com.wisteso.wirc.config.SettingsStore;
 import com.wisteso.wirc.core.ClientInfo;
 import com.wisteso.wirc.core.EventRouter;
 import com.wisteso.wirc.irc.protocol.IrcMessage;
 import com.wisteso.wirc.irc.session.IrcSession;
 import com.wisteso.wirc.irc.session.SessionState;
+import com.wisteso.wirc.log.ChatLogger;
 import com.wisteso.wirc.model.Buffer;
 import com.wisteso.wirc.model.Channel;
 import com.wisteso.wirc.model.Member;
@@ -17,16 +20,23 @@ import com.wisteso.wirc.model.Line;
 import com.wisteso.wirc.model.LineKind;
 import com.wisteso.wirc.ui.dialogs.NetworkDialog;
 import com.wisteso.wirc.ui.dialogs.PromptDialog;
+import com.wisteso.wirc.ui.dialogs.SettingsDialog;
 import com.wisteso.wirc.ui.sidebars.ChannelSidebar;
 import com.wisteso.wirc.ui.sidebars.ServerRail;
 import com.wisteso.wirc.ui.sidebars.UserListPanel;
 import java.awt.BorderLayout;
 import java.awt.Dimension;
+import java.awt.GraphicsDevice;
+import java.awt.GraphicsEnvironment;
 import java.awt.Image;
+import java.awt.Rectangle;
+import java.awt.event.ComponentAdapter;
+import java.awt.event.ComponentEvent;
 import java.awt.event.WindowAdapter;
 import java.awt.event.WindowEvent;
-import java.util.ArrayList;
 import java.io.IOException;
+import java.time.ZoneId;
+import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
@@ -53,6 +63,12 @@ public class MainWindow extends JFrame {
     private static final int QUIT_DELAY_MS = 800;
 
     private final NetworkStore store;
+    private final SettingsStore settingsStore;
+    /** General preferences ({@code settings.json}); networks have their own file. */
+    private Settings prefs;
+    private final ChatLogger logger;
+    /** The window's last position and size while it wasn't maximised, to save on exit. */
+    private Rectangle normalBounds;
     private final List<Network> networks = new ArrayList<>();
     /** Each network's saved settings; pinned channels are kept in step with the model. */
     private final Map<Network, NetworkSettings> settings = new HashMap<>();
@@ -68,10 +84,15 @@ public class MainWindow extends JFrame {
 
     /**
      * @param saved the networks from {@code networks.json}; those set to connect on startup connect now
+     * @param prefs the preferences from {@code settings.json}
      */
-    public MainWindow(NetworkStore store, List<NetworkSettings> saved) {
+    public MainWindow(NetworkStore store, List<NetworkSettings> saved, SettingsStore settingsStore, Settings prefs) {
         super(ClientInfo.NAME);
         this.store = store;
+        this.settingsStore = settingsStore;
+        this.prefs = prefs;
+        this.logger = new ChatLogger(ChatLogger.standardFolder(), ZoneId.systemDefault(), this::logFolderName,
+                message -> SwingUtilities.invokeLater(() -> showLogError(message)));
         setIconImages(loadIcons());
         setDefaultCloseOperation(DO_NOTHING_ON_CLOSE);
         addWindowListener(new WindowAdapter() {
@@ -98,6 +119,7 @@ public class MainWindow extends JFrame {
             }
         });
         chat.setCompletionSource(this::completionNicks);
+        chat.setOnTyping(this::sendTyping);
         users.setOnOpenQuery(this::openQuery);
         users.setOnWhois(nick -> {
             if (network != null) {
@@ -107,8 +129,19 @@ public class MainWindow extends JFrame {
         users.showChannel(null, null);
 
         setMinimumSize(new Dimension(900, 520));
-        setSize(1280, 800);
-        setLocationRelativeTo(null);
+        restoreBounds(prefs.window());
+        addComponentListener(new ComponentAdapter() {
+            @Override
+            public void componentMoved(ComponentEvent e) {
+                rememberBounds();
+            }
+
+            @Override
+            public void componentResized(ComponentEvent e) {
+                rememberBounds();
+            }
+        });
+        applyPrefs();
 
         for (NetworkSettings s : saved) {
             Network added = open(s);
@@ -134,6 +167,7 @@ public class MainWindow extends JFrame {
             return null;
         }
         settings.put(added, s);
+        added.setBufferWatcher(logger); // before pinning, so pinned channels open with their backlog
         applyPinned(added, s.channels());
         added.addChangeListener(() -> onNetworkChanged(added));
         networks.add(added);
@@ -346,10 +380,113 @@ public class MainWindow extends JFrame {
         }
     }
 
+    // ---- preferences ----
+
+    private void openSettings() {
+        SettingsDialog.show(this, prefs, logger.folder()).ifPresent(changed -> {
+            savePrefs(changed, true);
+            applyPrefs();
+        });
+    }
+
+    private void applyPrefs() {
+        chat.setTimeFormat(prefs.chat().clock24h(), prefs.chat().timeOnEveryMessage());
+        chat.setShowTyping(prefs.typing().showOthers());
+        logger.configure(prefs.logging().enabled(), prefs.logging().backlogLines());
+    }
+
+    /** Keeps {@code changed} and writes settings.json; {@code report} shows a failure (not wanted on exit). */
+    private void savePrefs(Settings changed, boolean report) {
+        prefs = changed;
+        try {
+            settingsStore.save(prefs);
+        } catch (IOException e) {
+            if (report) {
+                JOptionPane.showMessageDialog(this, "Couldn't save " + settingsStore.file() + ": " + e.getMessage(),
+                        ClientInfo.NAME, JOptionPane.ERROR_MESSAGE);
+            }
+        }
+    }
+
+    /** Logs live under the name the user gave the network, or its server: names the server announces can change. */
+    private String logFolderName(Network n) {
+        NetworkSettings s = settings.get(n);
+        if (s != null && s.name() != null && !s.name().isBlank()) {
+            return s.name();
+        }
+        return n.session().config().server().host();
+    }
+
+    private void showLogError(String message) {
+        if (network != null) {
+            network.status().add(Line.system(LineKind.WARNING, message));
+        } else {
+            JOptionPane.showMessageDialog(this, message, ClientInfo.NAME, JOptionPane.WARNING_MESSAGE);
+        }
+    }
+
+    /** Tells the others in a channel or direct message that we're typing, if allowed and supported. */
+    private void sendTyping(Buffer target, String state) {
+        if (!prefs.typing().sendMine() || target.kind() == Buffer.Kind.STATUS
+                || target instanceof Channel channel && !channel.isJoined()) {
+            return;
+        }
+        for (Network n : networks) {
+            if (n.contains(target)) {
+                IrcSession session = n.session();
+                if (session.state() == SessionState.CONNECTED && session.hasCap("message-tags")) {
+                    session.sendQuietly(new IrcMessage(Map.of("+typing", state), null, "TAGMSG",
+                            List.of(target.name())));
+                }
+                return;
+            }
+        }
+    }
+
+    // ---- window position ----
+
+    private void restoreBounds(Settings.WindowBounds saved) {
+        Rectangle bounds = saved == null ? null : new Rectangle(saved.x(), saved.y(), saved.width(), saved.height());
+        if (bounds != null && onScreen(bounds)) {
+            setBounds(bounds);
+            normalBounds = bounds;
+            if (saved.maximized()) {
+                setExtendedState(MAXIMIZED_BOTH);
+            }
+        } else {
+            setSize(1280, 800);
+            setLocationRelativeTo(null);
+        }
+    }
+
+    /** Enough of the title bar is on some screen to grab it (a monitor may have been unplugged). */
+    static boolean onScreen(Rectangle bounds) {
+        Rectangle titleBar = new Rectangle(bounds.x, bounds.y, bounds.width, 32);
+        for (GraphicsDevice screen : GraphicsEnvironment.getLocalGraphicsEnvironment().getScreenDevices()) {
+            Rectangle overlap = screen.getDefaultConfiguration().getBounds().intersection(titleBar);
+            if (!overlap.isEmpty() && overlap.width >= 100 && overlap.height >= 16) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private void rememberBounds() {
+        if (isShowing() && (getExtendedState() & MAXIMIZED_BOTH) == 0) {
+            normalBounds = getBounds();
+        }
+    }
+
+    private Settings.WindowBounds currentBounds() {
+        Rectangle b = normalBounds != null ? normalBounds : getBounds();
+        return new Settings.WindowBounds(b.x, b.y, b.width, b.height, (getExtendedState() & MAXIMIZED_BOTH) != 0);
+    }
+
     // ---- quitting ----
 
     /** Says goodbye to every network, gives the QUIT messages a moment to go out, then exits. */
     private void quit() {
+        savePrefs(prefs.withWindow(currentBounds()), false);
         boolean anyActive = false;
         for (Network n : networks) {
             if (n.session().state().isActive()) {
@@ -368,6 +505,7 @@ public class MainWindow extends JFrame {
     }
 
     private void exit() {
+        logger.flush();
         dispose();
         System.exit(0);
     }
@@ -444,6 +582,11 @@ public class MainWindow extends JFrame {
         @Override
         public void newMessage() {
             newMessagePrompt();
+        }
+
+        @Override
+        public void openSettings() {
+            MainWindow.this.openSettings();
         }
     }
 }
